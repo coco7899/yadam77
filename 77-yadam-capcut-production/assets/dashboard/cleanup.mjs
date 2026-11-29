@@ -112,12 +112,15 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     if(!within(base,root)||requested.toLowerCase()!==root.toLowerCase()||!fs.statSync(root).isDirectory())fail('작품 폴더 경로를 확인해 주세요.');
     return root;
   }
-  function context(session) {
+  async function context(session,checkImages=true) {
     const {stateDir,currentFile,stepsFile}=sessionFiles(session);
     const current=json(currentFile), steps=json(stepsFile);
     if(!current.projectPath)fail('현재 채팅에서 작품을 먼저 선택해 주세요.');
     const root=projectRoot(current.projectPath);
-    const imageReview=reviewImages(stateDir,current,steps);
+    const imageReview=checkImages?await reviewImages(stateDir,current,steps):{};
+    if(checkImages&&(JSON.stringify(json(currentFile))!==JSON.stringify(current)||JSON.stringify(json(stepsFile))!==JSON.stringify(steps))){
+      fail('제작 상태가 바뀌었습니다. 잠시 후 다시 확인해 주세요.');
+    }
     const files=inventory(root);
     const stamp=hash(JSON.stringify({files:files.map(f=>[f.relative,f.size,f.mtime,f.ino]),current:fs.readFileSync(currentFile,'utf8'),steps:fs.readFileSync(stepsFile,'utf8'),imageReview}));
     return {session,stateDir,currentFile,stepsFile,current,steps,root,files,stamp,imageReview};
@@ -154,8 +157,8 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     const pending=Array.from({length:13},(_,i)=>i+1).filter(n=>ctx.steps[n]?.state!=='completed'||ctx.imageReview.required?.includes(n));
     return {moves,removals,preserved,updates,pending};
   }
-  function preview(session) {
-    const ctx=context(session);if(locks.has(ctx.root))fail('이 작품의 폴더를 정리하고 있습니다.');
+  async function preview(session) {
+    const ctx=await context(session);if(locks.has(ctx.root))fail('이 작품의 폴더를 정리하고 있습니다.');
     const plan=build(ctx),token=crypto.randomBytes(24).toString('hex');
     for(const [k,v] of plans)if(v.expires<Date.now())plans.delete(k);
     if(plans.size>=20)plans.delete(plans.keys().next().value);
@@ -165,7 +168,7 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
   async function execute(session,token) {
     const saved=plans.get(token);
     if(!saved||saved.session!==session||saved.expires<Date.now())fail('정리 미리보기가 만료되었습니다. 대상을 다시 확인해 주세요.');
-    const ctx=context(session);
+    const ctx=await context(session);
     if(saved.stamp!==ctx.stamp)fail('미리보기 이후 파일이나 진행 상태가 변경되었습니다. 정리 대상을 다시 확인해 주세요.');
     if(locks.has(ctx.root))fail('이 작품의 폴더를 정리하고 있습니다.');
     const plan=build(ctx);plans.delete(token);locks.add(ctx.root);
@@ -214,8 +217,8 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       throw new Error(error.message+(plan.removals.length?' 휴지통으로 이미 이동된 임시 파일이 있다면 휴지통에서 복원할 수 있습니다.':'')+(recycled?' 프로젝트 완료 기록은 저장하지 않았습니다.':''));
     } finally {locks.delete(ctx.root);}
   }
-  function closeProject(session,expectedProjectPath) {
-    const ctx=context(session);
+  async function closeProject(session,expectedProjectPath) {
+    const ctx=await context(session,false);
     if(expectedProjectPath!==ctx.current.projectPath)fail('현재 작품이 변경되었습니다. 현황표를 새로고침해 주세요.');
     if(locks.has(ctx.root))fail('폴더 정리가 끝난 후 프로젝트를 종료해 주세요.');
     const message='100만유튜버 화이팅!! 새채팅에서 프로젝트를 시작해주세요';
@@ -238,9 +241,9 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     }
     return {closed:true,message,closedAt:at};
   }
-  function completeStage(session,expectedProjectPath,step) {
+  async function completeStage(session,expectedProjectPath,step) {
     if(![10,11,12].includes(step))fail('사용자 완료 버튼은 10~12단계에만 사용할 수 있습니다.');
-    const ctx=context(session);
+    const ctx=await context(session);
     if(expectedProjectPath!==ctx.current.projectPath)fail('현재 작품이 변경되었습니다. 현황표를 새로고침해 주세요.');
     if(locks.has(ctx.root))fail('폴더 정리가 끝난 후 완료를 표시해 주세요.');
     if(ctx.current.workflowOrderVersion!==3)fail('77로 현황표를 다시 열어 단계 순서를 갱신해 주세요.');

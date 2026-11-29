@@ -49,12 +49,13 @@ function Get-DashboardHealth([int]$TimeoutMs = 700) {
 
 function Test-Dashboard($health) {
     return $health -and $health.service -eq 'lala-yadam-dashboard' -and $health.version -eq 2 -and
-        $health.workflowOrderVersion -eq 3 -and $health.sceneImageReviewChoice -eq $true -and $health.usageNoticeVersion -eq 1 -and $health.projectReset -eq $true -and $health.topicChoiceVersion -eq 3 -and $health.synopsisReader -eq $true -and $health.stageRunner -eq $true -and $health.stageActivityVersion -eq 1 -and $health.resultFileLinks -eq $true -and $health.resultFileOpenVersion -eq 3 -and $health.resultTxtVersion -eq 3 -and [IO.Path]::GetFullPath($health.root) -eq $DashboardRoot
+        $health.workflowOrderVersion -eq 3 -and $health.sceneImageReviewChoice -eq $true -and $health.imageReviewBackground -eq $true -and $health.usageNoticeVersion -eq 1 -and $health.projectReset -eq $true -and $health.topicChoiceVersion -eq 3 -and $health.topicCandidatesOnDemand -eq $true -and $health.synopsisReader -eq $true -and $health.stageRunner -eq $true -and $health.stageActivityVersion -eq 1 -and $health.resultFileLinks -eq $true -and $health.resultFileOpenVersion -eq 3 -and $health.resultTxtVersion -eq 3 -and [IO.Path]::GetFullPath($health.root) -eq $DashboardRoot
 }
 
 function Confirm-RunningDashboard {
-    if (-not (Test-DashboardPortInUse)) { return $false }
-    $health = Get-DashboardHealth
+    $health = Get-DashboardHealth 350
+    if (Test-Dashboard $health) { return $true }
+    if (-not $health -and -not (Test-DashboardPortInUse)) { return $false }
     if (-not $health) { $health = Get-DashboardHealth 2000 }
     if (-not (Test-Dashboard $health)) {
         throw "$DashboardPort 포트에 기존 서버가 실행 중입니다. 이 작업실의 이전 현황표 서버를 직접 종료한 뒤 다시 실행하세요."
@@ -76,26 +77,29 @@ if (-not $serverRunning) {
     }
 }
 $stateDir = Join-Path $DashboardRoot "state\sessions\$ChatId"
-New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
 $statusPath = Join-Path $stateDir 'steps.json'
 $currentPath = Join-Path $stateDir 'current-work.json'
 if ($NewSession -and $serverRunning) {
     $activeSnapshot = Read-DashboardJson "/api/snapshot?session=$ChatId" 3000
     if ($activeSnapshot.runner.busy) { throw '실행 중인 야담 작업이 끝난 뒤 새 이야기를 시작해 주세요.' }
 }
-if ($NewSession -or -not (Test-Path -LiteralPath $statusPath)) {
+if ($NewSession -or -not [IO.File]::Exists($statusPath) -or -not [IO.File]::Exists($currentPath)) {
+    [IO.Directory]::CreateDirectory($stateDir) | Out-Null
     if ($NewSession -and (Test-Path -LiteralPath $statusPath) -and (Test-Path -LiteralPath $currentPath)) {
         $previous = Get-Content -LiteralPath $currentPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($previous.projectPath -and (Test-Path -LiteralPath $previous.projectPath -PathType Container)) {
             @{steps=(Get-Content -LiteralPath $statusPath -Raw -Encoding UTF8 | ConvertFrom-Json);currentWork=$previous;chatId=$ChatId} | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath (Join-Path $previous.projectPath '현황표상태.json') -Encoding utf8
         }
     }
-    [IO.File]::WriteAllText($statusPath,'{}')
-    @{skill='77-yadam-capcut-production';workflowOrderVersion=3;dashboardSession=$ChatId;step=0;status='idle';projectPath=$null;topic=$null;duration=$null;nextInput='1단계 주제·길이 선택';interactionMode='chat_with_read_only_dashboard';resetAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json | Set-Content -LiteralPath $currentPath -Encoding utf8
+    if ($NewSession -or -not [IO.File]::Exists($statusPath)) { [IO.File]::WriteAllText($statusPath,'{}') }
+    if ($NewSession -or -not [IO.File]::Exists($currentPath)) {
+        @{skill='77-yadam-capcut-production';workflowOrderVersion=3;dashboardSession=$ChatId;step=0;status='idle';projectPath=$null;topic=$null;duration=$null;nextInput='1단계 주제·길이 선택';interactionMode='chat_with_read_only_dashboard';resetAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json | Set-Content -LiteralPath $currentPath -Encoding utf8
+    }
 }
 # Migrate only this chat to the 13-stage workflow.
 if (Test-Path -LiteralPath $currentPath) {
     $current = Get-Content -LiteralPath $currentPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($current.dashboardSession -and $current.dashboardSession -ne $ChatId) { throw '채팅별 현황표 연결 검증 실패' }
     $version = [int]$current.workflowOrderVersion
     $changed = $false
     if ($version -lt 3) {
@@ -130,7 +134,7 @@ if (Test-Path -LiteralPath $currentPath) {
     }
     $legacyRoot = Join-Path (Split-Path $DashboardRoot -Parent) '야담작업'
     $heartRoot = Join-Path (Split-Path $DashboardRoot -Parent) '❤️야담작업'
-    if ($current.projectPath -and $current.projectPath.StartsWith($legacyRoot + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -and -not (Test-Path -LiteralPath $current.projectPath)) {
+    if ($current.projectPath -and $current.projectPath.StartsWith($legacyRoot + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -and -not [IO.Directory]::Exists($current.projectPath)) {
         $rel = $current.projectPath.Substring($legacyRoot.Length + 1)
         $candidate = Join-Path $heartRoot $rel
         if (Test-Path -LiteralPath $candidate -PathType Container) {
@@ -176,9 +180,6 @@ if (-not $serverRunning -and -not (Confirm-RunningDashboard)) {
     if ($started) { [IO.File]::WriteAllText((Join-Path $runtime 'server.pid'),[string]$process.Id) }
 }
 
-# Verify the session without triggering a scan of project images.
-$check = Read-DashboardJson "/api/current?session=$ChatId" 2000
-if ($check.dashboardSession -and $check.dashboardSession -ne $ChatId) { throw '채팅별 현황표 연결 검증 실패' }
 $channelName = ''
 $profile = Join-Path $DashboardRoot 'state\channel-profile.json'
 if (Test-Path -LiteralPath $profile) {

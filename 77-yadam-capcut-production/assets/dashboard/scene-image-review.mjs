@@ -58,29 +58,30 @@ function isImage(bytes) {
 }
 
 export function createSceneImageReview({allowedRoot}) {
-    let cachedDirectory;
-    const cache = new Map();
+    const caches = new Map();
 
-    function scan(directory) {
-        if (cachedDirectory !== directory) {
-            cache.clear();
-            cachedDirectory = directory;
+    async function scan(directory) {
+        let cache = caches.get(directory);
+        if (!cache) {
+            if (caches.size >= 8) caches.delete(caches.keys().next().value);
+            cache = new Map();
+            caches.set(directory, cache);
         }
         const hashes = {};
         const scanned = new Set();
-        for (const entry of fs.readdirSync(directory, {withFileTypes: true})) {
+        for (const entry of await fs.promises.readdir(directory, {withFileTypes: true})) {
             const match = sceneImageName.exec(entry.name);
             if (!entry.isFile() || !match) continue;
             const file = path.join(directory, entry.name);
             try {
-                const stat = fs.lstatSync(file);
+                const stat = await fs.promises.lstat(file);
                 if (!stat.isFile() || stat.size === 0) continue;
                 scanned.add(entry.name);
                 const stamp = [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
                 let result = cache.get(entry.name);
                 if (result?.stamp !== stamp) {
-                    const bytes = fs.readFileSync(file);
-                    const after = fs.lstatSync(file);
+                    const bytes = await fs.promises.readFile(file);
+                    const after = await fs.promises.lstat(file);
                     if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) continue;
                     result = {stamp, hash: isImage(bytes) ? createHash('sha256').update(bytes).digest('hex') : null};
                     cache.set(entry.name, result);
@@ -94,7 +95,7 @@ export function createSceneImageReview({allowedRoot}) {
         return hashes;
     }
 
-    return function review(stateDirectory, current, steps, choice) {
+    return async function review(stateDirectory, current, steps, choice, isCurrent = () => true) {
         if (!current.projectPath || !existingDirectory(allowedRoot)) return {};
         const requested = path.resolve(current.projectPath);
         const allowed = fs.realpathSync(allowedRoot);
@@ -118,7 +119,8 @@ export function createSceneImageReview({allowedRoot}) {
         const active = record?.active ?? null;
         const reviewing = active && affectedStages.some(stage => steps[stage]?.reviewedImageRevision !== active.revision);
         const readyForDecision = !reviewing && productionStages.every(stage => steps[stage]?.state === 'completed');
-        const observed = scan(sceneDirectory);
+        const observed = await scan(sceneDirectory);
+        if (!isCurrent()) throw new Error('제작 상태가 바뀌었습니다. 잠시 후 다시 확인해 주세요.');
         const known = record?.known ?? originalHashes(sceneDirectory, current.topic);
         const seen = {...known};
         const changedScenes = [];

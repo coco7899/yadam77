@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {openResultInExplorer} from './result-explorer.mjs';
 import {createCleanup} from './cleanup.mjs';
 import {createSceneImageReview} from './scene-image-review.mjs';
-import {createStageRunner} from './stage-runner.mjs';
+import {appendTopicCandidates,createStageRunner} from './stage-runner.mjs';
 import {introVideoPrompts, prepareResultTxt, presenterDraft, queueResultTxt, readText, resultTxtPrompt, topicResult} from './result-text.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.PORT||8790);
@@ -13,7 +13,9 @@ const base=path.join(root,'state');fs.mkdirSync(base,{recursive:true});
 const workspaceRoot=process.env.YADAM_WORKSPACE_ROOT||path.dirname(root);
 const preferredWorkRoot=path.join(workspaceRoot,'❤️야담작업');
 const allowedRoot=fs.existsSync(preferredWorkRoot)?preferredWorkRoot:path.join(workspaceRoot,'야담작업');
-const reviewImages=createSceneImageReview({allowedRoot});
+const inspectImages=createSceneImageReview({allowedRoot});
+const sceneReviews=new Map();
+const pendingActions=new Set();
 const cleanup=createCleanup({
  stateBase:base,
  allowedRoot,
@@ -57,6 +59,37 @@ const wasReset=(step,current)=>step>=(current.restartFromStep??(current.dubbingR
 const synopsisPath=(current,entry)=>entry?.synopsisFile??entry?.synopsisPath??current.synopsisFile??current.synopsisPath??
  (wasReset(2,current)?null:'제작관리/시놉시스.md');
 function read(file,fallback={}){try{return JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))}catch(e){if(e.code==='ENOENT')return fallback;throw e}}
+function reviewKey(current,steps){
+ return JSON.stringify([current.dashboardSession,current.projectPath,current.topic,current.resetAt,
+  [6,7,8,9,10].map(step=>[steps[step]?.state,steps[step]?.reviewedImageRevision])]);
+}
+function reviewImages(stateDir,current,steps,choice){
+ if(!current.projectPath)return Promise.resolve({});
+ const key=reviewKey(current,steps);
+ let cache=sceneReviews.get(stateDir);
+ if(!cache){cache={};sceneReviews.set(stateDir,cache);}
+ if(!choice&&cache.pending?.key===key)return cache.pending.promise;
+ const isCurrent=()=>key===reviewKey(read(path.join(stateDir,'current-work.json')),read(path.join(stateDir,'steps.json')));
+ const task=(cache.queue??Promise.resolve()).then(async()=>{
+  if(!isCurrent())throw Error('제작 상태가 바뀌었습니다. 잠시 후 다시 확인해 주세요.');
+  const result=await inspectImages(stateDir,current,steps,choice,isCurrent);
+  if(!isCurrent())throw Error('제작 상태가 바뀌었습니다. 잠시 후 다시 확인해 주세요.');
+  cache.result={key,value:result};
+  return result;
+ });
+ cache.queue=task.catch(()=>{});
+ if(!choice){
+  cache.pending={key,promise:task};
+  const release=()=>{if(cache.pending?.promise===task)cache.pending=null;};
+  void task.then(release,release);
+ }
+ return task;
+}
+async function stateAction(session,action){
+ if(pendingActions.has(session))throw Error('앞서 누른 작업을 처리 중입니다.');
+ pendingActions.add(session);
+ try{return await action();}finally{pendingActions.delete(session);}
+}
 function reply(res,code,data){res.writeHead(code,{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
 function isInside(parent,item){
  const relative=path.relative(parent,item);
@@ -214,12 +247,9 @@ function updateTopicChoice(session,stateDir,input,showNext){
   const batchNumber=selection.batchNumber??0;
   if(batchNumber!==input.batchNumber)throw Error('이미 후보가 바뀌었습니다. 화면을 확인해 주세요.');
   const [nextBatch,...remaining]=selection.alternativeBatches??[];
-  if(current.topic||!nextBatch?.length)throw Error('준비된 다음 후보가 없습니다.');
-  const seen=new Set([...(selection.seenTitles??[]),...selection.candidates.map(item=>item.title)]);
-  selection.seenTitles=[...seen];
-  selection.candidates=nextBatch;
-  selection.alternativeBatches=remaining;
-  selection.batchNumber=batchNumber+1;
+  if(current.topic||!selection.candidates?.length)throw Error('아직 선택할 주제 후보가 없습니다.');
+  if(!nextBatch?.length)return {run:runner.start(session,{step:1,expectedProjectPath:null,resetAt:current.resetAt??null},[],batchNumber)};
+  current.topicSelection={...appendTopicCandidates(selection,nextBatch),alternativeBatches:remaining};
  }else{
   const candidate=selection.candidates?.find(item=>item.number===input.candidateNumber&&item.title===input.candidateTitle);
   if(!current.topic&&!candidate)throw Error('현재 목록에서 주제를 하나 골라 주세요.');
@@ -240,17 +270,17 @@ function updateTopicChoice(session,stateDir,input,showNext){
   fs.writeFileSync(currentTemp,JSON.stringify(current,null,2)+'\n');
   fs.renameSync(currentTemp,currentPath);
   fs.renameSync(stepsTemp,stepsPath);
-  return current;
+  return {current};
  }
  const temp=currentPath+'.topic-choice.tmp';
  fs.writeFileSync(temp,JSON.stringify(current,null,2)+'\n');
  fs.renameSync(temp,currentPath);
- return current;
+ return {current};
 }
 http.createServer(async(req,res)=>{
  if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host))return reply(res,403,{error:'Local access only'});
  const url=new URL(req.url,`http://127.0.0.1:${port}`);const route=url.pathname;
- if(route==='/api/health')return reply(res,200,{service:'lala-yadam-dashboard',version:2,workflowOrderVersion:3,sceneImageReview:true,sceneImageReviewChoice:true,usageNoticeVersion:1,projectReset:true,dubbingRestart:true,stageRestart:true,topicChoice:true,topicChoiceVersion:3,synopsisReader:true,stageRunner:true,stageActivityVersion:1,sharedStageRunner:true,stageWorkerPid:runner.workerPid(),resultFileLinks:true,resultFileOpenVersion:3,resultTxtVersion:3,stageRunnerAvailable:runner.snapshot(null,{}).available,pid:process.pid,root});
+ if(route==='/api/health')return reply(res,200,{service:'lala-yadam-dashboard',version:2,workflowOrderVersion:3,sceneImageReview:true,sceneImageReviewChoice:true,imageReviewBackground:true,usageNoticeVersion:1,projectReset:true,dubbingRestart:true,stageRestart:true,topicChoice:true,topicChoiceVersion:3,topicCandidatesOnDemand:true,synopsisReader:true,stageRunner:true,stageActivityVersion:1,sharedStageRunner:true,stageWorkerPid:runner.workerPid(),resultFileLinks:true,resultFileOpenVersion:3,resultTxtVersion:3,stageRunnerAvailable:runner.snapshot(null,{}).available,pid:process.pid,root});
  const session=url.searchParams.get('session');
  if(session!==null&&!/^[a-zA-Z0-9_-]{1,96}$/.test(session))return reply(res,400,{error:'Invalid session'});
  const stateDir=session?path.join(base,'sessions',session):base;
@@ -263,6 +293,7 @@ http.createServer(async(req,res)=>{
   try{
    let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)throw Error('요청이 너무 큽니다.');}
    const input=JSON.parse(body||'{}');
+   if(session&&pendingActions.has(session)&&route!=='/api/channel')throw Error('앞서 누른 작업을 처리 중입니다.');
    if(resultTxtRoute){
     const {step,id,expectedProjectPath,resetAt}=input;
     if(!session||!Number.isInteger(step)||step<1||step>13||typeof id!=='string')throw Error('확인할 TXT 결과를 선택해 주세요.');
@@ -295,10 +326,16 @@ http.createServer(async(req,res)=>{
    }
    if(route==='/api/steps/run'){
     if(!session)throw Error('현재 채팅의 현황표를 열어 주세요.');
+    if(input.step===2)return reply(res,409,{error:'채팅에 “2”를 보내면 시놉시스를 시작합니다.'});
+    if(![8,9,10].includes(input.step))return reply(res,202,runner.start(session,input));
+    runner.ensureIdle(session);
     const current=read(path.join(stateDir,'current-work.json'));
     const steps=read(path.join(stateDir,'steps.json'));
-    const review=reviewImages(stateDir,current,steps);
-    return reply(res,202,runner.start(session,input,review.required??[]));
+    const run=await stateAction(session,async()=>{
+     const review=await reviewImages(stateDir,current,steps);
+     return runner.start(session,input,review.required??[]);
+    });
+    return reply(res,202,run);
    }
    if(route!=='/api/channel')runner.ensureIdle(session);
    if(restartRoute){
@@ -310,17 +347,18 @@ http.createServer(async(req,res)=>{
      .flatMap(number=>[...resultFields[number],...(stageMetadata[number]??[])]);
     return reply(res,200,cleanup.restartStage(session,{...input,step},{carryFields}));
    }
-  if(topicChoiceRoute){
-    const current=updateTopicChoice(session,stateDir,input,route.endsWith('/next'));
+   if(topicChoiceRoute){
+    const result=updateTopicChoice(session,stateDir,input,route.endsWith('/next'));
+    if(result.run)return reply(res,202,result);
     try{prepareStageResult(session,stateDir,1);}catch(error){console.warn('Could not prepare topic TXT:',error.message);}
-    return reply(res,200,{current});
+    return reply(res,200,result);
    }
    if(route==='/api/project/reset')return reply(res,200,cleanup.resetProject(session,input.expectedProjectPath));
    if(route==='/api/image-review/decision'){
     if(!session)throw Error('현재 채팅을 확인해 주세요.');
     const current=read(path.join(stateDir,'current-work.json'));
     if(!current.projectPath||input.expectedProjectPath!==current.projectPath)throw Error('현재 작품이 변경됐어요. 현황표를 새로고침해 주세요.');
-    const imageReview=reviewImages(stateDir,current,read(path.join(stateDir,'steps.json')),input);
+    const imageReview=await stateAction(session,()=>reviewImages(stateDir,current,read(path.join(stateDir,'steps.json')),input));
     if(imageReview.decision!==input.decision)throw Error('새 장면 이미지 안내를 확인해 주세요.');
     return reply(res,200,{imageReview});
    }
@@ -333,11 +371,12 @@ http.createServer(async(req,res)=>{
     return reply(res,200,{channelName});
    }
    if(route==='/api/steps/complete'){
-    const completed=cleanup.completeStage(session,input.expectedProjectPath,input.step);
+    const completed=await stateAction(session,()=>cleanup.completeStage(session,input.expectedProjectPath,input.step));
     try{prepareStageResult(session,stateDir,input.step);}catch(error){console.warn('Could not prepare completed-stage TXT:',error.message);}
     return reply(res,200,completed);
    }
-   return reply(res,200,route==='/api/project/close'?cleanup.closeProject(session,input.expectedProjectPath):route.endsWith('/preview')?cleanup.preview(session):await cleanup.execute(session,input.token));
+   const result=await stateAction(session,()=>route==='/api/project/close'?cleanup.closeProject(session,input.expectedProjectPath):route.endsWith('/preview')?cleanup.preview(session):cleanup.execute(session,input.token));
+   return reply(res,200,result);
   }catch(error){return reply(res,409,{error:error.message});}
  }
  if(req.method!=='GET')return reply(res,405,{error:'GET only'});
@@ -345,7 +384,8 @@ http.createServer(async(req,res)=>{
   if(route==='/api/snapshot'){
    const steps=read(path.join(stateDir,'steps.json'));
    const current=read(path.join(stateDir,'current-work.json'));
-   const imageReview=session?reviewImages(stateDir,current,steps):{};
+   const cachedReview=sceneReviews.get(stateDir)?.result;
+   const imageReview=cachedReview?.key===reviewKey(current,steps)?cachedReview.value:{};
    const synopsisRevision=findSynopsis(session,current,steps[2])?.revision??null;
    const resultSteps=Array.from({length:13},(_,index)=>index+1).filter(step=>{
     if(!session||current.dashboardSession!==session)return false;
@@ -356,6 +396,13 @@ http.createServer(async(req,res)=>{
     try{return stageResult(session,step,current,steps[step],null).files.length>0;}catch{return false;}
    });
    return reply(res,200,{session,steps,current,imageReview,synopsisRevision,resultSteps,stageResetOnly:true,runner:runner.snapshot(session,current),channelName:read(profilePath).channelName||''});
+  }
+  if(route==='/api/image-review/status'){
+   if(!session)return reply(res,400,{error:'현재 채팅을 확인해 주세요.'});
+   const current=read(path.join(stateDir,'current-work.json'));
+   if(current.dashboardSession!==session)return reply(res,404,{error:'현재 채팅의 제작 상태가 없습니다.'});
+   const imageReview=await reviewImages(stateDir,current,read(path.join(stateDir,'steps.json')));
+   return reply(res,200,{imageReview});
   }
   if(route==='/api/steps/result'){
    const step=Number(url.searchParams.get('step'));

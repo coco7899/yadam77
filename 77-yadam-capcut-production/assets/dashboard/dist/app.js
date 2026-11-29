@@ -6,7 +6,6 @@ let projectClosed=false,activeProjectPath=null,projectCloseBusy=false;
 let stageCompleteBusy=null;
 let dashboardRunner={available:false,busy:false,runs:{}};
 let dashboardWork={};
-let dashboardStartBusy=false;
 let dashboardSynopsisRevision=null;
 let dashboardStageResetOnly=false;
 let openStageResult=null;
@@ -17,7 +16,7 @@ const chatGuide=document.getElementById('chat-guide');
 let resetBusy=false;
 
 function canRestartStage(step){
- if(!dashboardStageResetOnly||!session||!signature||resetBusy||dashboardStartBusy||cleanupBusy||projectCloseBusy||stageCompleteBusy!==null||reviewBusy||dashboardRunner.busy)return false;
+ if(!dashboardStageResetOnly||!session||!signature||resetBusy||cleanupBusy||projectCloseBusy||stageCompleteBusy!==null||reviewBusy||dashboardRunner.busy)return false;
  if(step===1)return Boolean(activeProjectPath||dashboardWork.topicSelection?.candidates?.length||dashboardWork.topic);
  if(!dashboardWork.topic||!dashboardWork.duration)return false;
  if(step===2)return true;
@@ -36,7 +35,7 @@ async function restartStage(step,button){
   });
   const result=await response.json();
   if(!response.ok||!result.reset)throw Error(result.error||`${step}단계부터 초기화하지 못했습니다.`);
-  notifyStage(`${step}단계부터 초기화했습니다. 준비되면 시작을 누르세요.`);
+  notifyStage(`${step}단계부터 초기화했습니다. 준비되면 채팅에서 요청해 주세요.`);
  }catch(error){
   notifyStage(error.message);
  }finally{
@@ -184,7 +183,7 @@ function paint(){
   name.style.whiteSpace='pre-line';
   const text=document.createElement('p');
   text.className='state';
-  text.textContent=inProgress?(run?.stalled?'응답 지연 · 상태 확인 필요':'진행 중'):run?.phase==='failed'||run?.phase==='interrupted'?'작업 중단 · 다시 실행 가능':
+  text.textContent=inProgress?(run?.stalled?'응답 지연 · 상태 확인 필요':'진행 중'):run?.phase==='failed'||run?.phase==='interrupted'?'작업 중단 · 채팅에서 다시 요청':
    review
    ?(state==='completed'||entry.previousCompletions?.length?'이전 완료 기록 있음 · 재검수 필요':'재검수 필요')
    :complete(n)?'완료':state==='running'?'작업 중':state==='awaiting_input'?'입력 대기':state==='failed'?'확인이 필요합니다':index===current?'다음 작업':'대기';
@@ -198,22 +197,6 @@ function paint(){
   if(n===7&&state==='awaiting_input'&&!['failed','interrupted'].includes(run?.phase))text.textContent=entry.nextInput||'MP3와 SRT를 채팅에 첨부하면 7단계를 진행합니다.';
   if(review&&imageReview.scenes?.length)text.title='새 장면 이미지: '+imageReview.scenes.join(', ');
   card.append(top,name,text);
-  if(!complete(n)&&!inProgress){
-   const runButton=document.createElement('button');
-   runButton.type='button';
-   runButton.className='stage-run';
-   const action=run?.phase==='awaiting_input'?'이어서 실행':'시작';
-   const label=`${n}단계 ${title.replaceAll('\n',' ')} ${action}`;
-   const icon=document.createElement('span');
-   icon.className='stage-run-icon';
-   icon.setAttribute('aria-hidden','true');
-   runButton.setAttribute('aria-label',label);
-   runButton.title=label;
-   runButton.append(icon);
-   runButton.disabled=!canStartDashboardStep(n);
-   runButton.addEventListener('click',()=>void startDashboardStage(n));
-   card.append(runButton);
-  }
   const resultKey=stageResultKey(n);
   if(resultKey){
    const resultButton=document.createElement('button');
@@ -271,6 +254,8 @@ let topicSignature='';
 let topicDurationSignature='';
 let topicBatchNumber=0;
 let topicBusy=false;
+let requestingMoreTopics=false;
+let lastTopicFailure;
 
 function topicRadio(name,value,title,details,summary){
  const label=document.createElement('label');
@@ -293,49 +278,25 @@ function topicRadio(name,value,title,details,summary){
 }
 
 function updateTopicButton(){
+ const nextRun=dashboardRunner.runs[1];
+ const generating=requestingMoreTopics||(nextRun?.moreTopics&&nextRun.phase==='running');
+ topicNext.hidden=Boolean(dashboardWork.topic)||(!dashboardRunner.available&&!dashboardWork.topicSelection?.alternativeBatches?.length);
+ topicOtherHelp.hidden=Boolean(dashboardWork.topic)||!topicNext.hidden;
+ topicNext.textContent=generating?'추가 후보 만드는 중…':'후보 더 보기';
  topicNext.disabled=topicBusy||dashboardRunner.busy;
  topicSubmit.disabled=topicBusy||dashboardRunner.busy||
   (!topicCandidates.hidden&&!topicCandidates.querySelector('input:checked'))||
   (!topicDurations.hidden&&!topicDurations.querySelector('input:checked'));
-}
-
-function canStartDashboardStep(step,current=dashboardWork){
- if(!session||!dashboardRunner.available||dashboardRunner.busy||dashboardStartBusy||projectClosed||resetBusy||cleanupBusy||projectCloseBusy||stageCompleteBusy!==null||reviewBusy)return false;
- if(step===1)return !current.topicSelection?.candidates?.length&&(!current.topic||!current.duration);
- if(!current.topic||!current.duration)return false;
- return step===2||Boolean(current.projectPath);
+ if(nextRun?.moreTopics&&['failed','interrupted'].includes(nextRun.phase)&&lastTopicFailure!==nextRun.id){
+  lastTopicFailure=nextRun.id;
+  topicError.textContent=nextRun.topicError||'추가 후보를 만들지 못했어요. 다시 시도해 주세요.';
+  topicError.hidden=false;
+ }
 }
 
 function notifyStage(text){
  stageNotice.textContent=text;
  stageNotice.hidden=!text;
-}
-
-async function startDashboardStage(step,current=dashboardWork){
- if(!canStartDashboardStep(step,current)){
-  if(!dashboardRunner.available)notifyStage('이 PC의 Codex 실행기에 연결할 수 없습니다.');
-  return;
- }
- dashboardStartBusy=true;
- notifyStage('');
- try{
-  const response=await fetch('/api/steps/run'+query,{
-   method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({step,expectedProjectPath:current.projectPath??null,resetAt:current.resetAt??null})
-  });
-  const run=await response.json();
-  if(!response.ok)throw Error(run.error);
-  dashboardRunner={...dashboardRunner,busy:true,runs:{...dashboardRunner.runs,[step]:run}};
-  if(openStageResult?.step===step){openStageResult=null;stageResultPanel.hidden=true;}
-  notifyStage(`${step}단계 작업을 시작했습니다. 진행 상황은 현황표에서 확인할 수 있습니다.`);
- }catch(error){
-  notifyStage(error.message||'Codex 작업을 시작하지 못했습니다.');
- }finally{
-  dashboardStartBusy=false;
-  signature='';
-  paint();
-  void refresh();
- }
 }
 
 function stageResultKey(step){
@@ -506,7 +467,14 @@ function renderStageResult(step,result,target){
  const section=document.createElement('section');
  section.className='result-files';
  if(step===1)renderSelectedTopic(section);
- if(step===11)renderIntroVideoPrompts(result.videoPrompts??entry.introVideoPrompts,section);
+ if(step===11){
+  const note=document.createElement('p');
+  const emphasis=document.createElement('strong');
+  emphasis.textContent='쇼츠용 9:16 이미지는 요청할 때만 생성합니다.';
+  note.append(emphasis);
+  section.append(note);
+  renderIntroVideoPrompts(result.videoPrompts??entry.introVideoPrompts,section);
+ }
  const preview=document.createElement('section');
  preview.className='result-txt-preview';
  preview.hidden=true;
@@ -551,15 +519,15 @@ function renderStageResult(step,result,target){
     const body=document.createElement('pre');
     const sceneRows=/^(\|[ \t]*I\d{2,}(?:-[A-Z])?[ \t]*\|[^\r\n]*)(\r?\n)(?=\|[ \t]*I\d{2,}(?:-[A-Z])?[ \t]*\|)/gm;
     const previewText=step===11?documentResult.text.replace(sceneRows,'$1$2$2'):documentResult.text;
-    body.textContent=previewText;
+    if(step===2)appendSynopsisPreview(body,previewText,dashboardWork.topic);
+    else body.textContent=previewText;
     body.tabIndex=0;
     body.setAttribute('aria-label',documentInfo.name+' 원문');
     status.textContent=documentResult.queued
      ?documentResult.resumed?'이 채팅에 원문 표시를 요청했습니다.':'채팅에 요청을 예약했습니다. 채팅이 다시 연결되면 처리됩니다.'
-     :documentResult.notice;
+     :'TXT 원문을 열었습니다.';
     const actions=document.createElement('div');
     actions.className='result-txt-actions';
-    if(!documentResult.queued)actions.append(resultCopyButton('채팅 요청 복사',documentResult.prompt,status,preview,body));
     actions.append(resultCopyButton('본문 복사',previewText,status,preview,body));
     preview.replaceChildren(title,status,actions,body);
    }catch(error){status.textContent=error.message||'TXT를 열지 못했습니다.';}
@@ -697,15 +665,6 @@ function renderStageResult(step,result,target){
   list.append(item);
  }
  if(list.children.length)section.append(list);
- if(step===6){
-  const checklist=document.createElement('ul');
-  for(const label of ['이미지 멘션 반영하기','이미지생성후 파일이름도 씬이름으로 수정']){
-   const item=document.createElement('li');
-   item.textContent=label;
-   checklist.append(item);
-  }
-  section.append(checklist);
- }
  const nextInput=entry.nextInput??(dashboardWork.step===step?dashboardWork.nextInput:null);
  const failed=entry.state==='failed'||dashboardRunner.runs[step]?.phase==='failed';
  const guidance=step===3?scriptLengthNote(result):curatedResults?null:failed?(entry.note??result.text?.trim().split(/\r?\n/)[0]):nextInput;
@@ -765,16 +724,19 @@ function showTopicChoice(current){
  topicError.hidden=true;
  topicCandidates.hidden=Boolean(current.topic);
  topicDurations.hidden=Boolean(current.duration);
- topicBatchNumber=selection.batchNumber??0;
- topicNext.hidden=Boolean(current.topic)||!selection.alternativeBatches?.length;
- topicOtherHelp.hidden=Boolean(current.topic)||!topicNext.hidden;
+ const batchNumber=selection.batchNumber??0;
+ if(batchNumber>topicBatchNumber)topicListStatus.textContent='새 주제 후보 3개를 추가했습니다.';
+ topicBatchNumber=batchNumber;
  const candidates=topicCandidates.querySelector('.topic-options');
+ const chosen=candidates.querySelector('input:checked');
  candidates.replaceChildren();
  if(!current.topic){
   for(const candidate of selection.candidates??[]){
    const details=[candidate.genre?.join('·'),candidate.mood?.join('·'),candidate.origin].filter(Boolean).join(' / ');
    const option=topicRadio('candidate',candidate.number,`${candidate.number}번 · ${candidate.title}`,details,candidate.summary);
-   option.querySelector('input').dataset.title=candidate.title;
+   const input=option.querySelector('input');
+   input.dataset.title=candidate.title;
+   input.checked=input.value===chosen?.value&&input.dataset.title===chosen?.dataset.title;
    candidates.append(option);
   }
  }
@@ -794,6 +756,7 @@ function showTopicChoice(current){
 
 async function requestTopicChoice(route,input){
  topicBusy=true;
+ requestingMoreTopics=route.endsWith('/next');
  updateTopicButton();
  topicError.hidden=true;
  try{
@@ -803,27 +766,30 @@ async function requestTopicChoice(route,input){
   });
   const result=await response.json();
   if(!response.ok)throw Error(result.error);
+  if(result.run){
+   dashboardRunner={...dashboardRunner,busy:true,runs:{...dashboardRunner.runs,1:result.run}};
+   return;
+  }
+  dashboardWork=result.current;
   showTopicChoice(result.current);
   if(result.current.step===2){
-   dashboardWork=result.current;
    statuses[1]={...statuses[1],state:'completed'};
    paint();
    const card=container.querySelector('.step[data-step="2"]');
    card?.querySelector('h2')?.focus({preventScroll:true});
    card?.scrollIntoView({block:'start'});
-   if(dashboardRunner.available)void startDashboardStage(2,result.current);
+   notifyStage('주제와 영상 길이를 저장했습니다. 채팅에 “2”를 보내면 시놉시스를 시작합니다.');
   }
-  return true;
  }catch(error){
   topicError.textContent=error.message||'선택을 저장하지 못했어요. 다시 시도해 주세요.';
   topicError.hidden=false;
  }finally{
   topicBusy=false;
+  requestingMoreTopics=false;
   updateTopicButton();
   signature='';
   void refresh();
  }
- return false;
 }
 
 topicForm.addEventListener('change',updateTopicButton);
@@ -834,18 +800,31 @@ topicForm.addEventListener('submit',event=>{
  const duration=topicDurations.querySelector('input:checked')?.value;
  void requestTopicChoice('/api/topic-choice',{candidateNumber:candidate?Number(candidate.value):undefined,candidateTitle:candidate?.dataset.title,duration});
 });
-topicNext.addEventListener('click',async()=>{
- if(topicBusy||topicNext.hidden)return;
- if(await requestTopicChoice('/api/topic-choice/next',{batchNumber:topicBatchNumber})){
-  topicListStatus.textContent=`${topicBatchNumber+1}번째 주제 후보를 불러왔습니다.`;
-  topicCandidates.querySelector('input')?.focus();
- }
+topicNext.addEventListener('click',()=>{
+ if(topicNext.disabled||topicNext.hidden)return;
+ void requestTopicChoice('/api/topic-choice/next',{batchNumber:topicBatchNumber});
 });
 
 async function refresh(){if(fetching)return;fetching=true;try{const r=await fetch('/api/snapshot'+query,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();const snapshot=await r.json();if(snapshot.session!==session||!snapshot.steps||typeof snapshot.steps!=='object')throw Error();container.classList.remove('connection-lost');const next=JSON.stringify(snapshot);if(next!==signature){signature=next;statuses=snapshot.steps;imageReview=snapshot.imageReview??{};const current=snapshot.current||{};projectClosed=current.projectStatus==='closed';activeProjectPath=current.projectPath;dashboardWork=current;dashboardResultSteps=snapshot.resultSteps??[];dashboardRunner=snapshot.runner??{available:false,busy:false,runs:{}};dashboardSynopsisRevision=snapshot.synopsisRevision??null;dashboardStageResetOnly=snapshot.stageResetOnly===true;showTopicChoice(current);updateTopicButton();
-chatGuide.textContent=dashboardRunner.available?'현황표에서 진행할 단계의 시작 버튼을 누르세요.':current.topic?'채팅에 “다음 단계”를 입력해 이어가세요.':'채팅에 “1”을 입력하면 주제와 길이를 고를 수 있어요.';
+chatGuide.textContent=current.step===2&&current.status==='ready'?'채팅에 “2”를 보내면 시놉시스를 시작합니다.':current.topic?'채팅에 “7”처럼 진행할 단계 번호만 보내세요.':'채팅에 “1”을 보내면 주제와 길이를 고를 수 있어요.';
 updateCleanup(current);updateProjectClose(current);steps=expandedSteps;if(current.workflowOrderVersion!==3){const old={...statuses};if(current.workflowOrderVersion===2){statuses={...old,13:old[12]};}else{statuses={...old,10:old[12],11:old[10],13:old[11]};}delete statuses[12];}showChannelName(snapshot.channelName||'');document.querySelector('.project-info h2').textContent=current.topic||'작품 선택 전';document.querySelector('.project-info p').textContent=current.topic?[(current.duration||'길이 미정'),'고전풍 창작'].join(' · '):'현황표에서 주제와 영상 길이를 골라주세요.';paint()}resetButton.disabled=!session||resetBusy||dashboardRunner.busy;document.getElementById('connection').textContent='현황 연결됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch{container.classList.add('connection-lost');document.getElementById('connection').textContent='현황 연결 끊김 · 표시된 상태는 최신이 아닐 수 있습니다.'}finally{fetching=false}}
-paint();setTimeout(refresh,0);setInterval(refresh,2500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+let checkingImages=false;
+async function refreshImageReview(){
+ if(!session||!dashboardWork.projectPath||document.hidden||checkingImages)return;
+ checkingImages=true;
+ try{
+  const response=await fetch('/api/image-review/status'+query,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  if(response.ok)void refresh();
+ }catch{/* The next background check retries without interrupting the status display. */}
+ finally{checkingImages=false;}
+}
+paint();
+setTimeout(async()=>{await refresh();void refreshImageReview();},0);
+setInterval(()=>{if(!document.hidden)void refresh();},2500);
+setInterval(refreshImageReview,12000);
+document.addEventListener('visibilitychange',async()=>{
+ if(!document.hidden){await refresh();void refreshImageReview();}
+});
 
 const channelForm=document.getElementById('channel-form');
 const channelInput=document.getElementById('channel-name');
