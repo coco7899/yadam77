@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from PIL import Image, ImageDraw, ImageOps
 
@@ -20,6 +21,11 @@ CLOSING_SECTIONS = {"outro", "closing", "마무리", "마무리 나레이션"}
 DEFAULT_PLAN = "이미지폴더/제작자료/장면목록.json"
 DEFAULT_ASSETS = "이미지폴더/에셋/참조에셋/에셋목록.json"
 DEFAULT_OUTPUT = "이미지폴더/제작자료/7단계_이미지검수"
+VISUAL_FIELDS = ("title", "place", "event", "shot", "blocking", "story")
+PLAN_EXTRAS = (
+    "prompt", "visual", "representativeFrame", "purpose", "rationale",
+    "cast", "characters", "assets", "references", "composition",
+)
 
 
 def inside(project, value):
@@ -157,10 +163,11 @@ def scene_references(row, index):
     return list(known.values())
 
 
-def inspect_image(project, file, limit):
+def inspect_image(project, file, limit, data=None, digest=None):
     info = {"path": file.relative_to(project).as_posix()}
     try:
-        data = file.read_bytes()
+        if data is None:
+            data = file.read_bytes()
         with Image.open(BytesIO(data)) as source:
             if source.format not in {"PNG", "JPEG", "WEBP"}:
                 raise ValueError("PNG·JPEG·WebP 파일이 아닙니다.")
@@ -168,7 +175,7 @@ def inspect_image(project, file, limit):
                 raise ValueError("정지 이미지 파일이 아닙니다.")
             image = ImageOps.exif_transpose(source).convert("RGB")
         info["width"], info["height"] = image.size
-        info["sha256"] = hashlib.sha256(data).hexdigest()
+        info["sha256"] = digest or hashlib.sha256(data).hexdigest()
         image.thumbnail(limit, Image.Resampling.LANCZOS)
         return info, image
     except (OSError, ValueError, Image.DecompressionBombError) as error:
@@ -202,6 +209,72 @@ def scene_images(directory):
     return detected
 
 
+def visual_inputs(scene):
+    references = [
+        {**{key: ref.get(key) for key in ("id", "name", "role", "state", "features")},
+         "sha256": (ref.get("image") or {}).get("sha256")}
+        for ref in scene.get("references", [])
+    ]
+    return {
+        **{key: scene.get(key) for key in VISUAL_FIELDS},
+        "references": references, "imageSha256": (scene.get("image") or {}).get("sha256"),
+    }
+
+
+def previous_review(project, output, args, plan_info, asset_info):
+    if args.full:
+        return {}, {}
+    report_file = inside(project, args.previous_report) if args.previous_report else output / "검수결과.json"
+    if not report_file.is_file():
+        if args.previous_report:
+            raise ValueError("지정한 이전 검수 결과를 찾을 수 없습니다.")
+        return {}, {}
+    try:
+        report = read_json(report_file)
+    except (OSError, ValueError):
+        return {}, {}
+    if not isinstance(report, dict) or not isinstance(report.get("scenes"), dict):
+        return {}, {}
+    if report.get("schemaVersion") == 2:
+        return report.get("scenes", {}), {}
+    # Version 1 did not store per-scene fingerprints. Reuse only when its
+    # companion inventory still describes the approved plan and reference index.
+    manifest_file = inside(project, report_file.with_name("검수입력.json"))
+    if (report.get("schemaVersion") != 1 or not manifest_file.is_file()
+            or manifest_file.stat().st_mtime_ns > report_file.stat().st_mtime_ns):
+        return {}, {}
+    try:
+        manifest = read_json(manifest_file)
+    except (OSError, ValueError):
+        return {}, {}
+    if (not isinstance(manifest, dict) or not isinstance(manifest.get("scenes"), dict)
+            or manifest.get("schemaVersion") != 1
+            or manifest.get("plan") != plan_info or manifest.get("assetIndex") != asset_info):
+        return {}, {}
+    return report.get("scenes", {}), manifest.get("scenes", {})
+
+
+def reusable_checks(previous, legacy, scene):
+    old_image = previous.get("image") or {}
+    if (previous.get("status") != "pass" or previous.get("fileIssues")
+            or old_image.get("sha256") != scene["image"]["sha256"]
+            or not old_image.get("width") or not old_image.get("height")):
+        return None
+    if not all((ref.get("image") or {}).get("sha256") for ref in scene["references"]):
+        return None
+    matched = previous.get("inputFingerprint") == scene["inputFingerprint"]
+    if not matched and legacy:
+        matched = visual_inputs(legacy) == visual_inputs(scene)
+    if not matched:
+        return None
+    checks = previous.get("checks", {})
+    if set(checks) != set(CHECKS) or any(
+        item.get("status") not in {"pass", "not_applicable"} for item in checks.values()
+    ):
+        return None
+    return checks
+
+
 def prepare(project, output, args):
     plan_file = inside(project, args.scenes)
     plan, plan_info = read_review_source(project, plan_file)
@@ -217,8 +290,10 @@ def prepare(project, output, args):
     approved_assets = asset_index(approved_assets)
     image_dir = inside(project, args.images)
     detected = scene_images(image_dir)
+    previous, legacy = previous_review(project, output, args, plan_info, asset_info)
 
-    references, scene_tiles, ref_tiles, scenes = {}, [], [], {}
+    references, scenes = {}, {}
+    scene_tiles, needed_refs = [], set()
     for key, row in rows.items():
         matches = detected.get(key, [])
         scene = {
@@ -228,48 +303,86 @@ def prepare(project, output, args):
             "story": first(row, "narration", "visual", "representativeFrame"),
             "references": [], "fileIssues": [], "image": None,
         }
-        if not matches:
-            scene["fileIssues"].append("이미지 누락")
-        elif len(matches) > 1:
-            scene["fileIssues"].append("같은 SC 번호의 이미지가 여러 장 있음")
-            scene["candidates"] = [file.relative_to(project).as_posix() for file in matches]
-        else:
-            scene["image"], thumb = inspect_image(project, inside(project, matches[0]), (752, 423))
-            if thumb is None:
-                scene["fileIssues"].append("손상되었거나 읽을 수 없는 이미지")
-            else:
-                scene_tiles.append((key, thumb))
-                width, height = scene["image"]["width"], scene["image"]["height"]
-                if abs((width / height) / (16 / 9) - 1) > .02:
-                    scene["fileIssues"].append("16:9 구도 확인 필요")
-
         for ref in scene_references(row, approved_assets):
             filename = ref.pop("path")
             if filename:
                 file = inside(project, filename)
                 relative = file.relative_to(project).as_posix()
                 if relative not in references:
-                    label = f"R{len(references) + 1:03}"
-                    info, thumb = inspect_image(project, file, (472, 290))
-                    references[relative] = {"label": label, **info}
-                    if thumb is not None:
-                        ref_tiles.append((label, thumb))
+                    info = {"label": f"R{len(references) + 1:03}", "path": relative}
+                    try:
+                        info["sha256"] = sha256(file)
+                    except OSError as error:
+                        info["error"] = str(error)
+                    references[relative] = info
                 ref["image"] = references[relative]
             scene["references"].append(ref)
         scenes[key] = scene
+        if not matches:
+            scene["fileIssues"].append("이미지 누락")
+            continue
+        if len(matches) > 1:
+            scene["fileIssues"].append("같은 SC 번호의 이미지가 여러 장 있음")
+            scene["candidates"] = [file.relative_to(project).as_posix() for file in matches]
+            continue
+        file = inside(project, matches[0])
+        relative = file.relative_to(project).as_posix()
+        try:
+            data = file.read_bytes()
+        except OSError as error:
+            scene["image"] = {"path": relative, "error": str(error)}
+            scene["fileIssues"].append("손상되었거나 읽을 수 없는 이미지")
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        scene["image"] = {"path": relative, "sha256": digest}
+        inputs = [2, visual_inputs(scene), {key: row.get(key) for key in PLAN_EXTRAS}]
+        encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        scene["inputFingerprint"] = hashlib.sha256(encoded).hexdigest()
+        prior = previous.get(key, {})
+        reused = reusable_checks(prior, legacy.get(key), scene)
+        if reused:
+            scene["reusedChecks"] = reused
+            scene["image"] = {**prior["image"], **scene["image"]}
+            continue
+        scene["image"], thumb = inspect_image(project, file, (752, 423), data, digest)
+        if thumb is None:
+            scene["fileIssues"].append("손상되었거나 읽을 수 없는 이미지")
+            continue
+        scene_tiles.append((key, thumb))
+        needed_refs.update(
+            ref["image"]["label"] for ref in scene["references"] if ref.get("image")
+        )
+        width, height = scene["image"]["width"], scene["image"]["height"]
+        if abs((width / height) / (16 / 9) - 1) > .02:
+            scene["fileIssues"].append("16:9 구도 확인 필요")
+
+    ref_tiles = []
+    for info in references.values():
+        if info["label"] not in needed_refs or not info.get("sha256"):
+            continue
+        decoded, thumb = inspect_image(project, inside(project, info["path"]), (472, 290))
+        if decoded.get("sha256") != info["sha256"]:
+            del info["sha256"]
+            info["error"] = decoded.get("error") or "비교판 준비 중 참조 이미지가 바뀜"
+        else:
+            info.update(decoded)
+            ref_tiles.append((info["label"], thumb))
 
     manifest = {
-        "schemaVersion": 1,
+        "schemaVersion": 2, "reviewId": uuid4().hex,
         "plan": plan_info, "assetIndex": asset_info,
         "imageDirectory": image_dir.relative_to(project).as_posix(),
         "checks": list(CHECKS), "scenes": scenes, "excluded": excluded,
+        "reusedScenes": [key for key, scene in scenes.items() if scene.get("reusedChecks")],
+        "visualReviewScenes": [key for key, _ in scene_tiles],
         "unexpectedFiles": [file.relative_to(project).as_posix() for key, files in detected.items()
                             if key not in scenes and key not in excluded for file in files],
         "sceneSheets": sheets(output, scene_tiles, "SC", 2, 2, (768, 430)),
         "referenceSheets": sheets(output, ref_tiles, "REF", 3, 3, (488, 296)),
     }
     save_json(output / "검수입력.json", manifest)
-    return {"scenes": len(scenes), "sceneSheets": len(manifest["sceneSheets"]),
+    return {"scenes": len(scenes), "reused": len(manifest["reusedScenes"]),
+            "visualReview": len(manifest["visualReviewScenes"]), "sceneSheets": len(manifest["sceneSheets"]),
             "referenceSheets": len(manifest["referenceSheets"]), "output": str(output)}
 
 
@@ -298,7 +411,10 @@ def summarize(project, output, args):
         manifest.get("assetIndex") and not unchanged(project, manifest["assetIndex"])
     ):
         raise ValueError("장면 목록 또는 에셋 목록이 바뀌었습니다. 비교판을 다시 준비해 주세요.")
-    findings = read_json(inside(project, args.findings)).get("scenes", {}) if args.findings else {}
+    judgments = read_json(inside(project, args.findings)) if args.findings else {}
+    if args.findings and manifest.get("reviewId") and judgments.get("reviewId") != manifest["reviewId"]:
+        raise ValueError("시각 판정이 이번 비교판의 reviewId와 다릅니다.")
+    findings = judgments.get("scenes", {})
     if set(findings) - set(manifest["scenes"]):
         raise ValueError("판정 파일에 검수 목록에 없는 SC 번호가 있습니다.")
     detected = scene_images(inside(project, manifest["imageDirectory"]))
@@ -322,8 +438,10 @@ def summarize(project, output, args):
             if not reference_status.get(relative, False):
                 blocked_roles.setdefault(ref["role"], []).append(ref["name"] or ref["id"] or "미지정")
         checks = {}
+        reused = scene.get("reusedChecks")
+        observations = reused or findings.get(key, {})
         for check in CHECKS:
-            item = verdict(findings.get(key, {}).get(check)) if image_current else verdict(None)
+            item = verdict(observations.get(check)) if image_current else verdict(None)
             role = {"assets": "asset", "character": "character"}.get(check)
             if role in blocked_roles and item["status"] != "revise":
                 names = ", ".join(map(str, blocked_roles[role]))
@@ -338,11 +456,14 @@ def summarize(project, output, args):
             "uncertain" if "uncertain" in statuses else "pass"
         )
         report[key] = {"title": scene["title"], "image": scene["image"], "fileIssues": file_issues,
-                       "checks": checks, "status": status}
+                       "checks": checks, "status": status,
+                       "inputFingerprint": scene.get("inputFingerprint"),
+                       "reused": bool(reused and status == "pass")}
     summary = {status: sum(row["status"] == status for row in report.values())
                for status in ("pass", "revise", "uncertain")}
     output_file = output / "검수결과.json"
-    save_json(output_file, {"schemaVersion": 1, "summary": summary, "scenes": report,
+    summary["reused"] = sum(row["reused"] for row in report.values())
+    save_json(output_file, {"schemaVersion": 2, "summary": summary, "scenes": report,
                             "excluded": manifest["excluded"], "unexpectedFiles": manifest["unexpectedFiles"]})
     return {**summary, "report": str(output_file)}
 
@@ -359,6 +480,9 @@ def main():
             sub.add_argument("--assets")
             sub.add_argument("--images", default="이미지폴더/장면")
             sub.add_argument("--include-closing", action="store_true")
+            reuse = sub.add_mutually_exclusive_group()
+            reuse.add_argument("--previous-report")
+            reuse.add_argument("--full", action="store_true")
         else:
             sub.add_argument("--findings")
     args = parser.parse_args()
