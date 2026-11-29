@@ -427,15 +427,27 @@ function renderIntroVideoPrompts(prompts,target){
  target.append(section);
 }
 
-function appendSynopsisPreview(target,text,title){
+function appendResultText(target,text,title){
+ const headingLine=/^(?:#{1,6}[ \t]+\S|■[ \t]+\S|\d{1,2}(?:-[A-Z])?단계(?:[.·\s]|$)|제\s*\d+\s*장(?:[.\s]|$))/;
+ const plainLabel=/^([ \t]*(?:[-+*][ \t]+)?)(현재 선택 제목|제목 추천(?:[ \t]+\d+개)?|영상 제목|설명문|(?:영상[ \t]+)?태그|해시태그|고정 댓글|현재 한국어 썸네일 시안|썸네일 문구|상단|하단|파일|본문|인트로|본편|마무리(?: 나레이션)?|짧은 줄거리|주요 인물(?:과 관계)?|장별 시놉시스|검수(?: 결과)?|목적|작업 결과|완료한 작업|다음 작업|주의사항|영상 프롬프트|이미지 프롬프트)(?=[ \t]*(?:$|[:：·]))/;
+ let fence;
  for(const line of text.split(/(\r?\n)/)){
-  const label=line.trim().replace(/^\*\*(.+)\*\*$/,'$1');
-  if(label&&(label===title||/^(?:#{1,6}[ \t]+|■[ \t]+|제\s*\d+\s*장(?:[.\s]|$))/.test(label)||
-     /^(?:짧은 줄거리|주요 인물(?:과 관계)?|장별 시놉시스|마무리 나레이션|검수 결과)$/.test(label))){
-   const heading=document.createElement('strong');
-   heading.textContent=line;
-   target.append(heading);
-  }else target.append(line);
+  const marker=line.match(/^ {0,3}(`{3,}|~{3,})/);
+  if(marker){
+   if(!fence)fence=marker[1];
+   else if(marker[1][0]===fence[0]&&marker[1].length>=fence.length&&/^\s*$/.test(line.slice(marker[0].length)))fence=null;
+  }
+  const trimmed=line.trim();
+  const markedLabel=line.match(/^([ \t]*(?:[-+*][ \t]+|\d+[.)][ \t]+)?)(\*\*[^*\r\n]+\*\*|__[^_\r\n]+__)/);
+  const label=markedLabel??line.match(plainLabel);
+  if(marker||fence||!trimmed||(!label&&trimmed!==title&&!headingLine.test(trimmed))){
+   target.append(line);
+   continue;
+  }
+  const strong=document.createElement('strong');
+  const prefix=label?.[1]??'';
+  strong.textContent=label?.[2]??line;
+  target.append(prefix,strong,line.slice(prefix.length+strong.textContent.length));
  }
 }
 
@@ -519,8 +531,7 @@ function renderStageResult(step,result,target){
     const body=document.createElement('pre');
     const sceneRows=/^(\|[ \t]*I\d{2,}(?:-[A-Z])?[ \t]*\|[^\r\n]*)(\r?\n)(?=\|[ \t]*I\d{2,}(?:-[A-Z])?[ \t]*\|)/gm;
     const previewText=step===11?documentResult.text.replace(sceneRows,'$1$2$2'):documentResult.text;
-    if(step===2)appendSynopsisPreview(body,previewText,dashboardWork.topic);
-    else body.textContent=previewText;
+    appendResultText(body,previewText,dashboardWork.topic);
     body.tabIndex=0;
     body.setAttribute('aria-label',documentInfo.name+' 원문');
     status.textContent=documentResult.queued
@@ -614,7 +625,9 @@ function renderStageResult(step,result,target){
    continue;
   }
   if(file.missing){
-   item.textContent=file.label+' · 준비 중';
+   const label=document.createElement('strong');
+   label.textContent=file.label;
+   item.append(label,' · 준비 중');
    list.append(item);
    continue;
   }
@@ -661,7 +674,9 @@ function renderStageResult(step,result,target){
  if(!curatedResults&&!remaining.length&&!attachedTxt.size&&documents.has('summary'))remaining.push(documents.get('summary'));
  for(const documentInfo of remaining){
   const item=document.createElement('li');
-  item.append(txtButton(documentInfo,documentInfo.name));
+  const button=txtButton(documentInfo,documentInfo.name);
+  button.classList.add('result-document-title');
+  item.append(button);
   list.append(item);
  }
  if(list.children.length)section.append(list);

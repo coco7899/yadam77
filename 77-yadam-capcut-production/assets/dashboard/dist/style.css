@@ -65,6 +65,7 @@ button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:12px 17px;
 .result-file-link{display:inline;background:none;border:0;padding:2px 0;font:inherit;color:#903711;text-decoration:underline;text-align:start;overflow-wrap:anywhere}
 .result-file-link:hover{color:#5d2109}
 .result-folder-link{margin-bottom:8px}
+#stage-result-content :is(strong,h3,summary,.result-file-link:not(.result-folder-link),.result-document-title){font-weight:700}
 .result-characters summary{cursor:pointer;color:#903711}
 .result-characters ul{margin:4px 0 6px;padding-inline-start:1.4em}
 .result-txt-button{margin-inline-start:8px}
