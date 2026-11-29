@@ -195,7 +195,7 @@ function paint(){
    dots.append(...Array.from({length:3},()=>document.createElement('i')));
    text.append(dots);
   }
-  if(n===7&&state==='awaiting_input')text.textContent=entry.nextInput||'MP3와 SRT를 채팅에 첨부하면 7단계를 진행합니다.';
+  if(n===7&&state==='awaiting_input'&&!['failed','interrupted'].includes(run?.phase))text.textContent=entry.nextInput||'MP3와 SRT를 채팅에 첨부하면 7단계를 진행합니다.';
   if(review&&imageReview.scenes?.length)text.title='새 장면 이미지: '+imageReview.scenes.join(', ');
   card.append(top,name,text);
   if(!complete(n)&&!inProgress){
@@ -341,7 +341,7 @@ function stageResultKey(step){
  if(step===1&&dashboardWork.topic)return JSON.stringify([dashboardWork.resetAt,step,dashboardWork.topic]);
  if(step===2&&dashboardSynopsisRevision)return JSON.stringify([dashboardWork.projectPath,step,dashboardSynopsisRevision]);
  const run=dashboardRunner.runs[step];
- if(run?.phase==='completed'&&run.resultAvailable)return run.id;
+ if(run?.resultAvailable&&!run.moreTopics&&run.phase!=='running')return run.id;
  const entry=statuses[step];
  const hasRecordedResult=entry?.state==='completed'||entry?.resultText?.trim()||entry?.resultFiles?.length;
  return hasRecordedResult&&dashboardResultSteps.includes(step)?JSON.stringify([dashboardWork.projectPath,step]):null;
