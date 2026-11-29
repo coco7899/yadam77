@@ -219,8 +219,9 @@ function paint(){
    const resultButton=document.createElement('button');
    resultButton.type='button';
    resultButton.className='quiet stage-result-toggle';
-   resultButton.textContent=openStageResult?.id===resultKey?'접기':'결과 보기';
-   resultButton.setAttribute('aria-expanded',String(openStageResult?.id===resultKey));
+   const expanded=openStageResult?.id===resultKey;
+   resultButton.textContent=expanded?(n===11?'결과 접기':'접기'):'결과 보기';
+   resultButton.setAttribute('aria-expanded',String(expanded));
    resultButton.setAttribute('aria-controls','stage-result-panel');
    resultButton.addEventListener('click',()=>void toggleStageResult(n,resultKey));
    card.append(resultButton);
@@ -412,7 +413,92 @@ function scriptLengthNote(result){
  return `본편 ${characters.toLocaleString('ko-KR')}자 · 예상 낭독 약 ${range}`;
 }
 
+function resultCopyButton(label,text,status,container,anchor){
+ const button=document.createElement('button');
+ button.type='button';
+ button.className='quiet';
+ button.textContent=label;
+ button.addEventListener('click',async()=>{
+  try{
+   await navigator.clipboard.writeText(text);
+   container.querySelector('.result-copy-field')?.remove();
+   status.textContent=`${button.getAttribute('aria-label')??label} 완료. Ctrl+V로 붙여 넣을 수 있습니다.`;
+  }catch{
+   status.textContent='자동 복사를 사용할 수 없어 내용을 선택했습니다. Ctrl+C로 복사하세요.';
+   const field=document.createElement('textarea');
+   field.className='result-copy-field';
+   field.value=text;
+   field.readOnly=true;
+   field.setAttribute('aria-label',button.getAttribute('aria-label')??label);
+   container.querySelector('.result-copy-field')?.remove();
+   if(anchor)anchor.before(field);else container.append(field);
+   field.focus();
+   field.select();
+  }
+ });
+ return button;
+}
+
+function renderIntroVideoPrompts(prompts,target){
+ if(!prompts?.length)return;
+ const section=document.createElement('section');
+ section.className='result-video-prompts';
+ const heading=document.createElement('h3');
+ heading.textContent='영상 프롬프트';
+ const status=document.createElement('p');
+ status.className='result-copy-status';
+ status.setAttribute('role','status');
+ section.append(heading,status);
+ for(const {id,title,prompt} of prompts){
+  const row=document.createElement('div');
+  row.className='result-prompt-row';
+  const details=document.createElement('details');
+  const summary=document.createElement('summary');
+  summary.textContent=title?`${id} · ${title}`:id;
+  const content=document.createElement('pre');
+  content.textContent=prompt;
+  details.append(summary,content);
+  const copy=resultCopyButton('복사',prompt,status,section);
+  copy.setAttribute('aria-label',`${id} 영상 프롬프트 복사`);
+  row.append(details,copy);
+  section.append(row);
+ }
+ target.append(section);
+}
+
+function appendSynopsisPreview(target,text,title){
+ for(const line of text.split(/(\r?\n)/)){
+  const label=line.trim().replace(/^\*\*(.+)\*\*$/,'$1');
+  if(label&&(label===title||/^(?:#{1,6}[ \t]+|■[ \t]+|제\s*\d+\s*장(?:[.\s]|$))/.test(label)||
+     /^(?:짧은 줄거리|주요 인물(?:과 관계)?|장별 시놉시스|마무리 나레이션|검수 결과)$/.test(label))){
+   const heading=document.createElement('strong');
+   heading.textContent=line;
+   target.append(heading);
+  }else target.append(line);
+ }
+}
+
 function renderStageResult(step,result,target){
+ if(step===12){
+  const summary=statuses[step]?.resultText??result.text??'';
+  const quote=summary.match(/^ {0,3}>[^\r\n]*(?:\r?\n {0,3}>[^\r\n]*)*/m)?.[0];
+  const draft=result.narratorDraft??quote?.replace(/^ {0,3}>[ \t]?/gm,'').trim();
+  const section=document.createElement('section');
+  section.className='result-presenter';
+  const text=document.createElement('p');
+  text.textContent=draft||'저장된 멘트 초안이 없습니다.';
+  section.append(text);
+  if(draft){
+   const status=document.createElement('p');
+   status.className='result-copy-status';
+   status.setAttribute('role','status');
+   const copy=resultCopyButton('복사',draft,status,section);
+   copy.setAttribute('aria-label','멘트 초안 복사');
+   section.append(copy,status);
+  }
+  target.append(section);
+  return;
+ }
  const projectPath=dashboardWork.projectPath??null;
  const resetAt=dashboardWork.resetAt??null;
  const entry=statuses[step]??{};
@@ -420,6 +506,7 @@ function renderStageResult(step,result,target){
  const section=document.createElement('section');
  section.className='result-files';
  if(step===1)renderSelectedTopic(section);
+ if(step===11)renderIntroVideoPrompts(result.videoPrompts??entry.introVideoPrompts,section);
  const preview=document.createElement('section');
  preview.className='result-txt-preview';
  preview.hidden=true;
@@ -467,49 +554,14 @@ function renderStageResult(step,result,target){
     body.textContent=previewText;
     body.tabIndex=0;
     body.setAttribute('aria-label',documentInfo.name+' 원문');
-    function copyButton(label,text,anchor=body){
-     const copy=document.createElement('button');
-     copy.type='button';
-     copy.className='quiet';
-     copy.textContent=label;
-     copy.addEventListener('click',async()=>{
-      try{await navigator.clipboard.writeText(text);status.textContent=`${label} 완료. Ctrl+V로 붙여 넣을 수 있습니다.`;}
-      catch{status.textContent='자동 복사가 되지 않아 복사할 내용을 열었습니다.';
-       const field=document.createElement('textarea');
-       field.value=text;
-       field.readOnly=true;
-       field.setAttribute('aria-label',label);
-       preview.querySelector('textarea')?.remove();
-       anchor.before(field);
-       field.select();
-      }
-     });
-     return copy;
-    }
     status.textContent=documentResult.queued
      ?documentResult.resumed?'이 채팅에 원문 표시를 요청했습니다.':'채팅에 요청을 예약했습니다. 채팅이 다시 연결되면 처리됩니다.'
      :documentResult.notice;
     const actions=document.createElement('div');
     actions.className='result-txt-actions';
-    if(!documentResult.queued)actions.append(copyButton('채팅 요청 복사',documentResult.prompt));
-    actions.append(copyButton('본문 복사',previewText));
-    preview.replaceChildren(title,status,actions);
-    const videoSection=step===11?previewText.split(/^■ 컷별 영상 프롬프트[ \t]*$/m)[1]:null;
-    const cuts=videoSection?.split(/^■ (I\d{2,}(?:-[A-Z])? ·[^\r\n]+)/m)??[];
-    const flow=document.createElement('section');
-    flow.className='result-flow-prompts';
-    for(let i=1;i<cuts.length;i+=2){
-     const prompt=cuts[i+1].match(/^```text[ \t]*\r?\nI\d{2,}(?:-[A-Z])?[ \t]*\|[^\r\n]*\r?\n([\s\S]+?)\r?\n^```[ \t]*$/m)?.[1];
-     if(!prompt)continue;
-     flow.append(copyButton(cuts[i].split(' ·')[0]+' 프롬프트 복사',prompt.trim()));
-    }
-    if(flow.children.length){
-     const heading=document.createElement('h3');
-     heading.textContent='플로우에 붙여넣기';
-     flow.prepend(heading);
-     preview.append(flow);
-    }
-    preview.append(body);
+    if(!documentResult.queued)actions.append(resultCopyButton('채팅 요청 복사',documentResult.prompt,status,preview,body));
+    actions.append(resultCopyButton('본문 복사',previewText,status,preview,body));
+    preview.replaceChildren(title,status,actions,body);
    }catch(error){status.textContent=error.message||'TXT를 열지 못했습니다.';}
   });
   return button;
@@ -676,7 +728,7 @@ async function toggleStageResult(step,id){
   return;
  }
  openStageResult={step,id};
- stageResultTitle.textContent=`${step}단계 작업 결과`;
+ stageResultTitle.textContent=step===12?'멘트 초안':`${step}단계 작업 결과`;
  stageResultContent.replaceChildren();
  if(step===1)renderSelectedTopic(stageResultContent);
  paint();

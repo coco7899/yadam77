@@ -6,7 +6,7 @@ import {openResultInExplorer} from './result-explorer.mjs';
 import {createCleanup} from './cleanup.mjs';
 import {createSceneImageReview} from './scene-image-review.mjs';
 import {createStageRunner} from './stage-runner.mjs';
-import {prepareResultTxt, queueResultTxt, readText, resultTxtPrompt, topicResult} from './result-text.mjs';
+import {introVideoPrompts, prepareResultTxt, presenterDraft, queueResultTxt, readText, resultTxtPrompt, topicResult} from './result-text.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.PORT||8790);
 const base=path.join(root,'state');fs.mkdirSync(base,{recursive:true});
@@ -37,7 +37,7 @@ const resultFields={
  9:['report','finalMp4','videoPath','verificationPath','bodyVideoPath','bodyVideoVerificationPath'],
  10:['reportPath','capCutWebDraftReportPath'],
  11:['planPath','startImages','introPlanPath','introStartImages'],
- 12:['report','videoPath'],
+ 12:['presenterPlanPath','report','videoPath'],
  13:['report','thumbnailPath','descriptionPath','uploadPackagePath']
 };
 const stageMetadata={
@@ -154,7 +154,30 @@ function publicResult(data,step){
   const body=(source?readText(path.join(project,source.path)):text)?.match(/(?:^|\n)#{1,6}[ \t]+본편[ \t]*\r?\n([\s\S]*?)(?=\r?\n#{1,6}[ \t]+마무리|$)/)?.[1];
   if(body)bodyCharacters=body.replace(/\r\n/g,'\n').split(/^#{1,6}[^\n]*\n/gm).map(part=>part.trim()).filter(Boolean).join('\n\n').length;
  }
- return {text,files,folder,bodyCharacters,revision:data.revision,txt:data.documents.map(({id,name})=>({id,name}))};
+ let videoPrompts;
+ if(step===11){
+  const prompts=new Map();
+  for(const document of data.documents){
+   if(!/\.(?:md|markdown|txt)$/i.test(document.id))continue;
+   for(const prompt of introVideoPrompts(readText(document.path))){
+    if(!prompts.has(prompt.id))prompts.set(prompt.id,prompt);
+   }
+  }
+  for(const prompt of introVideoPrompts(text)){
+   if(!prompts.has(prompt.id))prompts.set(prompt.id,prompt);
+  }
+  videoPrompts=[...prompts.values()].sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
+ }
+ let narratorDraft;
+ if(step===12){
+  for(const document of data.documents){
+   if(!/\.(?:md|markdown|txt)$/i.test(document.id))continue;
+   narratorDraft=presenterDraft(readText(document.path));
+   if(narratorDraft)break;
+  }
+  narratorDraft ||= presenterDraft(data.entry?.resultText,true)||presenterDraft(text,true);
+ }
+ return {text,files,folder,bodyCharacters,videoPrompts,narratorDraft,revision:data.revision,txt:data.documents.map(({id,name})=>({id,name}))};
 }
 function findSynopsis(session,current,entry){
  if(!session||!path.isAbsolute(current.projectPath??'')||(current.dashboardSession&&current.dashboardSession!==session))return null;

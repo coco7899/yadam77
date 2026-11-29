@@ -83,6 +83,66 @@ function formatResultText(text) {
  }).join('\n').trim();
 }
 
+export function introVideoPrompts(text) {
+ const prompts = [];
+ const cut = /^(I\d{2,}(?:-[A-Z0-9]+)?)(?=[ \t|·.]|$)/i;
+ let videoSection = false;
+ let cutHeading = '';
+ let block = null;
+ for (const line of (text ?? '').split(/\r?\n/)) {
+  if (block) {
+   const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)?.[1];
+   if (!closing || closing[0] !== block.fence[0] || closing.length < block.fence.length) {
+    block.lines.push(line);
+    continue;
+   }
+   if (videoSection) {
+    const prompt = block.lines.join('\n').trim();
+    const heading = cutHeading.trim();
+    const metadata = prompt.match(/^(I\d{2,}(?:-[A-Z0-9]+)?)[ \t]*\|[ \t]*([^|\n]+)/i);
+    const id = (metadata?.[1] ?? heading.match(cut)?.[1])?.toUpperCase();
+    const title = metadata?.[2].trim() || heading.replace(cut, '').replace(/^[ \t.·|-]+/, '').trim();
+    if (id && prompt) prompts.push({id,title,prompt});
+   }
+   block = null;
+   continue;
+  }
+  const opening = line.match(/^ {0,3}(`{3,}|~{3,})/);
+  if (opening) {
+   block = {fence:opening[1], lines:[]};
+   continue;
+  }
+  const heading = line.match(/^ {0,3}(?:#{1,6}|■)[ \t]+(.+?)[ \t#]*$/)?.[1];
+  if (!heading) continue;
+  if (/^(?:컷별[ \t]*)?영상[ \t]*프롬프트(?:[ \t]|$)/.test(heading)) {
+   videoSection = true;
+   cutHeading = '';
+  } else if (videoSection && cut.test(heading)) {
+   cutHeading = heading;
+  } else {
+   videoSection = false;
+   cutHeading = '';
+  }
+ }
+ return prompts;
+}
+
+export function presenterDraft(text, summary = false) {
+ const normalized = (text ?? '').replace(/\r\n/g, '\n');
+ const heading = /^ {0,3}(?:#{1,6}|■)[ \t]+(?:(?:페르소나|고정화자)[ \t]+)?(?:멘트[ \t]*(?:초안|확정본)|말할[ \t]+대사)[ \t#]*\n/m.exec(normalized);
+ if (!heading && !summary) return '';
+ const section = heading
+  ? normalized.slice(heading.index + heading[0].length).split(/^ {0,3}(?:#{1,6}|■)[ \t]+/m, 1)[0].trim()
+  : normalized;
+ if (heading) {
+  const fenced = section.match(/^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n {0,3}\1[ \t]*(?:\n|$)/);
+  if (fenced) return fenced[2].trim();
+ }
+ const quote = section.match(/^ {0,3}>[^\n]*(?:\n {0,3}>[^\n]*)*/m)?.[0];
+ if (quote) return quote.replace(/^ {0,3}>[ \t]?/gm, '').trim();
+ return heading ? section : '';
+}
+
 function resultSection(title, body) {
  return body ? '──────────\n' + title + '\n──────────\n' + body : '';
 }
