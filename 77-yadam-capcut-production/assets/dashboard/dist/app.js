@@ -410,18 +410,31 @@ function renderIntroVideoPrompts(prompts,target){
  status.className='result-copy-status';
  status.setAttribute('role','status');
  section.append(heading,status);
- for(const {id,title,prompt} of prompts){
+ for(const {id,title,prompt,translation} of prompts){
   const row=document.createElement('div');
   row.className='result-prompt-row';
   const details=document.createElement('details');
   const summary=document.createElement('summary');
   summary.textContent=title?`${id} · ${title}`:id;
-  const content=document.createElement('pre');
-  content.textContent=prompt;
-  details.append(summary,content);
-  const copy=resultCopyButton('복사',prompt,status,section);
-  copy.setAttribute('aria-label',`${id} 영상 프롬프트 복사`);
-  row.append(details,copy);
+  details.append(summary);
+  const actions=document.createElement('div');
+  actions.className='result-prompt-actions';
+  const versions=translation?[['영문',prompt,'en'],['한국어',translation,'ko']]:[['',prompt,'']];
+  for(const [language,text,lang] of versions){
+   if(language){
+    const label=document.createElement('h4');
+    label.textContent=language;
+    details.append(label);
+   }
+   const content=document.createElement('pre');
+   content.textContent=text;
+   if(lang)content.lang=lang;
+   details.append(content);
+   const copy=resultCopyButton(language?language+' 복사':'복사',text,status,section);
+   copy.setAttribute('aria-label',[id,language,'영상 프롬프트 복사'].filter(Boolean).join(' '));
+   actions.append(copy);
+  }
+  row.append(details,actions);
   section.append(row);
  }
  target.append(section);

@@ -85,8 +85,9 @@ function formatResultText(text) {
 
 export function introVideoPrompts(text) {
  const prompts = [];
+ const translations = new Map();
  const cut = /^(I\d{2,}(?:-[A-Z0-9]+)?)(?=[ \t|·.]|$)/i;
- let videoSection = false;
+ let language = null;
  let cutHeading = '';
  let block = null;
  for (const line of (text ?? '').split(/\r?\n/)) {
@@ -96,13 +97,19 @@ export function introVideoPrompts(text) {
     block.lines.push(line);
     continue;
    }
-   if (videoSection) {
+   if (language) {
     const prompt = block.lines.join('\n').trim();
     const heading = cutHeading.trim();
     const metadata = prompt.match(/^(I\d{2,}(?:-[A-Z0-9]+)?)[ \t]*\|[ \t]*([^|\n]+)/i);
     const id = (metadata?.[1] ?? heading.match(cut)?.[1])?.toUpperCase();
     const title = metadata?.[2].trim() || heading.replace(cut, '').replace(/^[ \t.·|-]+/, '').trim();
-    if (id && prompt) prompts.push({id,title,prompt});
+    if (id && prompt) {
+     if (language === 'ko') {
+      if (!translations.has(id)) translations.set(id, prompt);
+     } else {
+      prompts.push({id,title,prompt});
+     }
+    }
    }
    block = null;
    continue;
@@ -115,16 +122,21 @@ export function introVideoPrompts(text) {
   const heading = line.match(/^ {0,3}(?:#{1,6}|■)[ \t]+(.+?)[ \t#]*$/)?.[1];
   if (!heading) continue;
   if (/^(?:컷별[ \t]*)?영상[ \t]*프롬프트(?:[ \t]|$)/.test(heading)) {
-   videoSection = true;
+   language = 'en';
    cutHeading = '';
-  } else if (videoSection && cut.test(heading)) {
+  } else if (/^한국어[ \t]+번역본$/.test(heading)) {
+   language = 'ko';
+   cutHeading = '';
+  } else if (language && cut.test(heading)) {
    cutHeading = heading;
   } else {
-   videoSection = false;
+   language = null;
    cutHeading = '';
   }
  }
- return prompts;
+ return prompts.map(prompt => translations.has(prompt.id)
+  ? {...prompt,translation:translations.get(prompt.id)}
+  : prompt);
 }
 
 export function presenterDraft(text, summary = false) {
