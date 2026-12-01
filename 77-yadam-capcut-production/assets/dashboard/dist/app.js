@@ -904,8 +904,12 @@ cleanupOpen.addEventListener('click',async()=>{
  try{
   const result=await cleanupRequest('preview',{},cleanupController.signal);if(!cleanupDialog.open)return;
   cleanupToken=result.token;document.getElementById('cleanup-project').textContent=result.projectPath;document.getElementById('cleanup-note').textContent=result.note;
-  planSection(`폴더별로 이동 · ${result.moves.length}개`,result.moves.map(m=>m.from+' → '+m.to));
-  planSection(`삭제 후보 · ${result.removals.length}개 (삭제하지 않음)`,result.removals.map(r=>r.path+' — '+r.reason));
+  const where=m=>m.from+' → '+m.to;
+  const moves=result.moves.filter(m=>!m.unused),copies=result.copies.filter(m=>!m.unused);
+  const unused=[...result.moves.filter(m=>m.unused).map(m=>where(m)+' · 이동 · '+m.reason),...result.copies.filter(m=>m.unused).map(m=>where(m)+' · 사본 · '+m.reason)];
+  planSection(`이동 · ${moves.length}개`,moves.map(where));
+  planSection(`원본을 유지하고 사본 보관 · ${copies.length}개`,copies.map(where));
+  planSection(`사용하지않은 파일 · ${unused.length}개`,unused);
   planSection(`루트에 유지 · ${result.preserved.length}개`,result.preserved.map(p=>p.path+' — '+p.reason));
   document.getElementById('cleanup-pending').textContent=`연결 경로를 갱신할 문서 ${result.referenceUpdates}개. `+(result.canFinish?'모든 단계가 완료되어 정리 후 프로젝트를 마무리합니다.':`미완료 단계 ${result.pending.join(', ')}번은 그대로 유지합니다. 지금 정리해도 나중에 다시 이어갈 수 있습니다.`);
   cleanupConfirm.textContent=result.canFinish?'정리하고 프로젝트 마무리':'정리 실행';cleanupConfirm.disabled=false;
@@ -921,7 +925,7 @@ cleanupConfirm.addEventListener('click',async()=>{
  try{
   const result=await cleanupRequest('execute',{token:cleanupToken});cleanupToken=null;
   paintCleanupLabel(true);
-  document.getElementById('cleanup-plan').replaceChildren();planSection(result.message,[`파일 이동 ${result.moved}개 · 휴지통 ${result.recycled}개 · 참조 갱신 ${result.referenceUpdates}개`,`정리 안내: ${result.reportPath}`]);
+  document.getElementById('cleanup-plan').replaceChildren();planSection(result.message,[`이동 ${result.moved}개 · 사본 ${result.copied}개 · 미사용 보관 ${result.unused}개 · 외부에서 모은 파일 ${result.external}개`,`문서 경로 갱신 ${result.referenceUpdates}개`,`정리 안내: ${result.reportPath}`]);
   document.getElementById('cleanup-pending').textContent=result.finished?'최종 폴더 정리가 끝났습니다.':`미완료 단계 ${result.pending.join(', ')}번은 제작 상태를 유지했습니다.`;
   cleanupConfirm.textContent='정리 완료';signature='';
  }catch(error){cleanupToken=null;document.getElementById('cleanup-error').textContent=error.message+' 창을 닫고 정리 대상을 다시 확인해 주세요.';cleanupConfirm.textContent='다시 확인 필요';}

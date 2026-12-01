@@ -1,4 +1,5 @@
 import {destination,requiredFolders,directoryMoves} from './project-layout.mjs';
+import {collectSources,pathKey,sameFile,unusedFolder} from './cleanup-sources.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -100,7 +101,7 @@ export function recycleWindows(files) {
   });
 }
 
-export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',recycle=recycleWindows,reviewImages=()=>({})}) {
+export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',workspaceRoot=path.dirname(allowedRoot),sourceLocations,reviewImages=()=>({})}) {
   const plans=new Map(),locks=new Set();
   function sessionFiles(session) {
     if(!/^[a-zA-Z0-9_-]{1,96}$/.test(session||''))fail('현재 채팅이 확인되지 않습니다. 77로 현황표를 다시 열어 주세요.');
@@ -126,71 +127,102 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     return {session,stateDir,currentFile,stepsFile,current,steps,root,files,stamp,imageReview};
   }
   function build(ctx) {
-    const {root,files}=ctx,moves=[],removals=[],preserved=[];
+    const {root,files}=ctx,moves=[],copies=[],preserved=[];
     const texts=files.filter(f=>textTypes.has(path.extname(f.file).toLowerCase())).map(f=>({...f,text:fs.readFileSync(f.file,'utf8')}));
-    // Only exact redundant temporary copies or empty unreferenced temporary files
-    // are removable. A name containing '수정', '초안' or '이전' alone is no evidence.
-    for(const f of files) {
-      const name=path.basename(f.file),temp=/\.(?:tmp|part|bak|old)$/i.test(name);
-      if(!temp)continue;
-      const referenced=texts.some(t=>t.file!==f.file&&t.text.includes(name));
-      if(referenced)continue;
-      const canonical=f.file.replace(/\.(?:tmp|part|bak|old)$/i,'');
-      const counterpart=files.find(x=>x.file===canonical);
-      if(f.size===0||counterpart&&counterpart.size===f.size&&hash(fs.readFileSync(f.file))===hash(fs.readFileSync(canonical)))removals.push({path:f.relative,reason:f.size===0?'내용이 없고 참조되지 않는 임시 파일':'현재 파일과 내용이 동일하고 참조되지 않는 임시 사본',size:f.size});
+    const sources=collectSources({root,files,topic:ctx.current.topic,records:[ctx.current,ctx.steps],workspace:workspaceRoot,locations:sourceLocations});
+    const occupied=new Map(files.map(file=>[pathKey(file.file),file]));
+    const externalStamp=sources.imports.map(f=>[f.file,f.to,f.copy,f.size,f.mtime,f.ino]);
+    const stamp=hash(JSON.stringify([ctx.stamp,externalStamp,[...sources.pinned].sort()]));
+    function reserve(f,requested,kind){
+      let to=requested;
+      const parts=path.parse(to);
+      for(let i=2;;i++){
+        const key=pathKey(path.join(root,to)),earlier=occupied.get(key);
+        if(!earlier&&!fs.existsSync(path.join(root,to))){occupied.set(key,f);return to;}
+        if(earlier&&sameFile(f,earlier)){if(kind==='copy')return null;if(kind==='external move')return to===requested?reserve(f,path.posix.join(unusedFolder,'중복다운로드',path.basename(to)),'unused move'):null;}
+        if(kind==='internal move')fail('같은 이름의 정리 대상이 이미 있습니다: '+to);
+        to=path.posix.join(slash(parts.dir),`${parts.name} (${i})${parts.ext}`);
+      }
     }
     for(const f of files) {
-      const to=destination(f.relative);
-      if(to!==f.relative) {
-        if(fs.existsSync(path.join(root,to)))fail('같은 이름의 정리 대상이 이미 있습니다: '+to);
-        if(moves.some(m=>m.to.toLowerCase()===to.toLowerCase()))fail('이동할 파일 이름이 겹칩니다: '+to);
-        moves.push({from:f.relative,to});
-      } else if(!f.relative.includes('/'))preserved.push({path:f.relative,reason:'프로젝트 루트의 진행 기록·안내·상태 보존'});
+      if(f.relative.startsWith(unusedFolder+'/'))continue;
+      const name=path.basename(f.file),key=pathKey(f.file),pinned=sources.draft.has(key);
+      const temp=/\.(?:tmp|part|bak|old)$/i.test(name);
+      const counterpart=temp&&occupied.get(pathKey(f.file.replace(/\.(?:tmp|part|bak|old)$/i,'')));
+      const emptyVideo=!f.relative.includes('/')&&f.size===0&&/\.(mp4|mov|webm|mkv)$/i.test(name);
+      const unused=!sources.pinned.has(key)&&(emptyVideo||temp&&(f.size===0||counterpart&&sameFile(f,counterpart)))&&
+        !texts.some(t=>t.file!==f.file&&t.text.includes(name));
+      const requested=unused?`${unusedFolder}/${f.relative}`:destination(f.relative);
+      if(requested===f.relative){if(!f.relative.includes('/'))preserved.push({path:f.relative,reason:'프로젝트 루트 자료 유지'});continue;}
+      const to=reserve(f,requested,pinned?'copy':unused?'unused move':'internal move');
+      if(to)(pinned?copies:moves).push({from:f.relative,to,unused,reason:pinned?'CapCut 연결 경로 유지':unused?'비어 있거나 동일한 임시 사본':''});
+      if(pinned&&!f.relative.includes('/'))preserved.push({path:f.relative,reason:'CapCut 편집이 읽는 원래 경로 유지'});
     }
+    for(const f of sources.imports){
+      const to=reserve(f,f.to,f.copy?'copy':f.unused?'unused move':'external move');
+      if(to)(f.copy?copies:moves).push({from:f.file,to,external:true,unused:to.startsWith(unusedFolder+'/'),reason:f.reason});
+    }
+    const localMoves=moves.filter(move=>!move.external);
     const updates=[];
     for(const t of texts) {
-      if(removals.some(r=>r.path===t.relative))continue;
-      const move=moves.find(m=>m.from===t.relative),nextFile=move?path.join(root,move.to):t.file;
-      const next=rewrite(t.text,t.file,nextFile,root,[...moves,...directoryMoves]);
+      if(t.relative.startsWith(unusedFolder+'/')||localMoves.some(move=>move.from===t.relative&&move.unused))continue;
+      const move=localMoves.find(m=>m.from===t.relative),nextFile=move?path.join(root,move.to):t.file;
+      const next=rewrite(t.text,t.file,nextFile,root,[...localMoves,...directoryMoves]);
       if(next!==t.text)updates.push({from:t.file,file:nextFile,original:t.text,next});
     }
     const pending=Array.from({length:13},(_,i)=>i+1).filter(n=>ctx.steps[n]?.state!=='completed'||ctx.imageReview.required?.includes(n));
-    return {moves,removals,preserved,updates,pending};
+    return {moves,copies,preserved,updates,pending,stamp};
   }
   async function preview(session) {
     const ctx=await context(session);if(locks.has(ctx.root))fail('이 작품의 폴더를 정리하고 있습니다.');
     const plan=build(ctx),token=crypto.randomBytes(24).toString('hex');
     for(const [k,v] of plans)if(v.expires<Date.now())plans.delete(k);
     if(plans.size>=20)plans.delete(plans.keys().next().value);
-    plans.set(token,{session,stamp:ctx.stamp,expires:Date.now()+10*60*1000});
-    return {token,projectPath:ctx.root,topic:ctx.current.topic,...{moves:plan.moves,removals:plan.removals,preserved:plan.preserved,pending:plan.pending},referenceUpdates:plan.updates.length,canFinish:plan.pending.length===0,note:'지정한 6개 제작 폴더와 제작관리 폴더로 정리하고 참조 경로를 갱신합니다. MD·JSON과 모든 원본을 보존합니다. 삭제 후보는 확인만 하며 파일을 삭제하지 않습니다.'};
+    plans.set(token,{session,stamp:plan.stamp,expires:Date.now()+10*60*1000});
+    return {token,projectPath:ctx.root,topic:ctx.current.topic,moves:plan.moves,copies:plan.copies,preserved:plan.preserved,pending:plan.pending,referenceUpdates:plan.updates.length,canFinish:plan.pending.length===0,note:'다운로드·바탕화면 등에서 현재 작품으로 확인된 자료를 모읍니다. 사용하지 않은 자료는 별도 폴더에 넣고, CapCut이 읽는 원본과 공용 자료는 사본을 모읍니다.'};
   }
   async function execute(session,token) {
     const saved=plans.get(token);
     if(!saved||saved.session!==session||saved.expires<Date.now())fail('정리 미리보기가 만료되었습니다. 대상을 다시 확인해 주세요.');
     const ctx=await context(session);
-    if(saved.stamp!==ctx.stamp)fail('미리보기 이후 파일이나 진행 상태가 변경되었습니다. 정리 대상을 다시 확인해 주세요.');
     if(locks.has(ctx.root))fail('이 작품의 폴더를 정리하고 있습니다.');
-    const plan=build(ctx);plans.delete(token);locks.add(ctx.root);
-    const moved=[],written=[],createdDirs=[],stateOriginal=fs.readFileSync(ctx.currentFile),reportFile=path.join(ctx.root,'프로젝트안내.md');
+    const plan=build(ctx);
+    if(saved.stamp!==plan.stamp)fail('미리보기 이후 파일이나 진행 상태가 변경되었습니다. 정리 대상을 다시 확인해 주세요.');
+    plans.delete(token);locks.add(ctx.root);
+    const moved=[],copied=[],written=[],createdDirs=[],stateOriginal=fs.readFileSync(ctx.currentFile),reportFile=path.join(ctx.root,'프로젝트안내.md');
     const reportOriginal=fs.existsSync(reportFile)?fs.readFileSync(reportFile):null;
     const recordFile=path.join(ctx.root,'00_제작진행.md');
     const recordOriginal=fs.existsSync(recordFile)?fs.readFileSync(recordFile):null;
     const snapshotFile=path.join(ctx.root,'현황표상태.json'),snapshotOriginal=fs.existsSync(snapshotFile)?fs.readFileSync(snapshotFile):null;
-    let recycled=false;
+    function target(dir){
+      if(fs.existsSync(dir))return;
+      const created=fs.mkdirSync(dir,{recursive:true});
+      for(let part=dir;created&&within(ctx.root,part);part=path.dirname(part)){
+        createdDirs.push(part);
+        if(part===created)break;
+      }
+    }
+    function moveFile(from,to){
+      if(fs.existsSync(to))fail('다른 파일이 같은 위치에 있습니다: '+to);
+      try{fs.renameSync(from,to);}catch(error){
+        if(error.code!=='EXDEV')throw error;
+        fs.copyFileSync(from,to,fs.constants.COPYFILE_EXCL);
+        try{fs.unlinkSync(from);}catch(error){fs.unlinkSync(to);throw error;}
+      }
+    }
     try {
+      for(const m of plan.copies){
+        const from=m.external?m.from:path.join(ctx.root,m.from),to=path.join(ctx.root,m.to);
+        target(path.dirname(to));fs.copyFileSync(from,to,fs.constants.COPYFILE_EXCL);copied.push(to);
+      }
       for(const m of plan.moves) {
-        const from=path.join(ctx.root,m.from),to=path.join(ctx.root,m.to),dir=path.dirname(to);
-        if(!fs.existsSync(dir)){fs.mkdirSync(dir,{recursive:true});createdDirs.push(dir);}
-        fs.renameSync(from,to);moved.push({from,to});
+        const from=m.external?m.from:path.join(ctx.root,m.from),to=path.join(ctx.root,m.to);
+        target(path.dirname(to));moveFile(from,to);moved.push({from,to});
       }
       for(const u of plan.updates){atomic(u.file,u.next);written.push(u);}
-      // Recycle last, after reversible moves and reference edits succeed. Never
-      // fall back to permanent deletion if Windows cannot use the Recycle Bin.
-      // Current user instruction: audit deletions only. Do not delete or recycle.
-      for(const folder of requiredFolders)fs.mkdirSync(path.join(ctx.root,folder),{recursive:true});
+      for(const folder of [...requiredFolders,unusedFolder])target(path.join(ctx.root,folder));
       const at=new Date().toISOString(),finished=plan.pending.length===0;
-      const summary={at,moved:plan.moves.length,recycled:0,deletionCandidates:plan.removals.length,layoutVersion:3,referenceUpdates:plan.updates.length,finished,pending:plan.pending};
+      const summary={at,moved:plan.moves.length,copied:plan.copies.length,unused:[...plan.moves,...plan.copies].filter(m=>m.unused).length,external:[...plan.moves,...plan.copies].filter(m=>m.external).length,layoutVersion:4,referenceUpdates:plan.updates.length,finished,pending:plan.pending};
       const mapPath=value=>{if(typeof value==='string')for(const m of moved)value=value.split(m.from).join(m.to).split(slash(m.from)).join(slash(m.to));return value;};
       const next=Object.fromEntries(Object.entries(ctx.current).map(([k,v])=>[k,mapPath(v)]));
       next.folderCleanup=summary;next.projectStatus=finished?'finished':'in_progress';
@@ -199,22 +231,21 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       atomic(ctx.currentFile,JSON.stringify(next,null,2)+'\n');
       atomic(snapshotFile,JSON.stringify({steps:ctx.steps,currentWork:next,chatId:session},null,2)+'\n');
       const status=finished?'프로젝트 마무리 완료':'폴더 정리 완료 · 미완료 단계 유지';
-      const lines=['# 프로젝트 파일 안내','',`작품: ${ctx.current.topic||path.basename(ctx.root)}`,`정리 시각: ${new Date(at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})}`,`상태: ${status}`,'',`작품 폴더: \`${ctx.root}\``,'','- 더빙원고/본문종합, 분할더빙원고','- 이미지폴더/캐릭터, 에셋, 장면, 스타일참조, 제공원본','- 인트로영상/인트로이미지, 인트로영상, 제작자료','- 오디오자막소스/SRT, MP3','- 본편최종결과/: 본편 영상·검수·CapCut인계','- 유튜브업로드/: 썸네일·제목·설명·태그','- 제작관리/: 시놉시스·기획·기타 MD·JSON','',`파일 이동 ${summary.moved}개 · 참조 갱신 ${summary.referenceUpdates}개 · 삭제 0개`,'','MD·JSON 및 모든 원본을 보존했습니다. 삭제 후보는 확인만 합니다. PC CapCut의 기존 로컬 원본을 다시 연결할 때는 위의 새 음원·장면 폴더를 선택하세요.'];
+      const lines=['# 프로젝트 파일 안내','',`작품: ${ctx.current.topic||path.basename(ctx.root)}`,`정리 시각: ${new Date(at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})}`,`상태: ${status}`,'',`작품 폴더: \`${ctx.root}\``,'','- 더빙원고/본문종합, 분할더빙원고','- 이미지폴더/캐릭터, 에셋, 장면, 스타일참조, 제공원본','- 인트로영상/인트로이미지, 인트로영상, 제작자료','- 오디오자막소스/SRT, MP3, WAV','- 본편최종결과/: 본편 영상·편집소스·검수·CapCut인계','- 유튜브업로드/: 썸네일·제목·설명·태그','- 제작관리/: 원본대본·시놉시스·기획·기타 MD·JSON','- 사용하지않은 파일/: 미사용 자료·중복·빈 파일','',`이동 ${summary.moved}개 · 사본 ${summary.copied}개 · 미사용 보관 ${summary.unused}개 · 참조 갱신 ${summary.referenceUpdates}개`,'','CapCut과 제작 기록이 참조하는 외부 파일, 공용 소스의 원래 경로는 유지했습니다.'];
       if(plan.pending.length)lines.push('',`미완료 단계: ${plan.pending.join(', ')}. 실제 제작·검증 후 현황을 갱신해 주세요.`);
-      if(plan.moves.length)lines.push('','## 이번 정리',...plan.moves.map(m=>`- \`${m.from}\` → \`${m.to}\``));
-      if(plan.removals.length)lines.push('','## 삭제 후보 — 삭제하지 않음',...plan.removals.map(r=>`- \`${r.path}\`: ${r.reason}`));
+      if(plan.moves.length)lines.push('','## 이동',...plan.moves.map(m=>`- \`${m.from}\` → \`${m.to}\``));
+      if(plan.copies.length)lines.push('','## 사본 보관',...plan.copies.map(m=>`- \`${m.from}\` → \`${m.to}\``));
       atomic(reportFile,lines.join('\n')+'\n');
-      if(recordOriginal){const marker='\n<!-- folder-cleanup -->';const existing=fs.readFileSync(recordFile,'utf8').split(marker)[0];atomic(recordFile,existing+marker+'\n\n## 최종 폴더 정리\n\n'+status+`\n\n[프로젝트 파일 안내](프로젝트안내.md) · 이동 ${summary.moved}개 · 휴지통 ${summary.recycled}개\n`);}
+      if(recordOriginal){const marker='\n<!-- folder-cleanup -->';const existing=fs.readFileSync(recordFile,'utf8').split(marker)[0];atomic(recordFile,existing+marker+'\n\n## 최종 폴더 정리\n\n'+status+`\n\n[프로젝트 파일 안내](프로젝트안내.md) · 이동 ${summary.moved}개 · 사본 ${summary.copied}개 · 미사용 ${summary.unused}개\n`);}
       return {...summary,message:status,reportPath:reportFile};
     } catch(error) {
-      // Restore paths and text on failure. A partial Recycle Bin operation is
-      // recoverable there; never claim completion or re-delete blindly.
       for(const u of written.reverse())atomic(u.file,u.original);
-      for(const m of moved.reverse())if(fs.existsSync(m.to))fs.renameSync(m.to,m.from);
+      for(const m of moved.reverse())if(fs.existsSync(m.to))moveFile(m.to,m.from);
+      for(const file of copied.reverse())if(fs.existsSync(file))fs.unlinkSync(file);
       atomic(ctx.currentFile,stateOriginal);
       for(const [file,original] of [[reportFile,reportOriginal],[recordFile,recordOriginal],[snapshotFile,snapshotOriginal]]){if(original)atomic(file,original);else if(fs.existsSync(file))fs.unlinkSync(file);}
-      for(const dir of createdDirs.reverse())if(fs.existsSync(dir)&&fs.readdirSync(dir).length===0)fs.rmdirSync(dir);
-      throw new Error(error.message+(plan.removals.length?' 휴지통으로 이미 이동된 임시 파일이 있다면 휴지통에서 복원할 수 있습니다.':'')+(recycled?' 프로젝트 완료 기록은 저장하지 않았습니다.':''));
+      for(const dir of createdDirs.sort((a,b)=>b.length-a.length))if(fs.existsSync(dir)&&fs.readdirSync(dir).length===0)fs.rmdirSync(dir);
+      throw error;
     } finally {locks.delete(ctx.root);}
   }
   async function closeProject(session,expectedProjectPath) {
