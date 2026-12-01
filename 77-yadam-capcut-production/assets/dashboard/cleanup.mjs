@@ -33,12 +33,17 @@ function inventory(root) {
 }
 
 function rewrite(text,oldFile,newFile,root,moves) {
+  const rootForms=[root,slash(root),root.replaceAll('\\','\\\\')];
+  const absoluteMoves=moves.flatMap(move=>{
+    const old=path.join(root,move.from),next=path.join(root,move.to);
+    return [[old,next],[slash(old),slash(next)],[old.replaceAll('\\','\\\\'),next.replaceAll('\\','\\\\')]].map(([a,b])=>({a,b,directory:move.directory}));
+  });
+  const relativeMoves=new Map(moves.map(move=>[move.from,move]));
   const replaceAbsolute=value=>{
-    for(const move of moves) {
-      const old=path.join(root,move.from), next=path.join(root,move.to);
-      for(const [a,b] of [[old,next],[slash(old),slash(next)],[old.replaceAll('\\','\\\\'),next.replaceAll('\\','\\\\')]])value=value.replaceAll(a,(match,offset,whole)=>{
+    for(const {a,b,directory} of absoluteMoves){
+      value=value.replaceAll(a,(match,offset,whole)=>{
         const suffix=whole.slice(offset+a.length);
-        return move.directory&&/^[\/\\]/.test(suffix)?b:/^[\/\\\p{L}\p{N}_-]/u.test(suffix)||/^\.[\p{L}\p{N}_]/u.test(suffix)?match:b;
+        return directory&&/^[\/\\]/.test(suffix)?b:/^[\/\\\p{L}\p{N}_-]/u.test(suffix)||/^\.[\p{L}\p{N}_]/u.test(suffix)?match:b;
       });
     }
     return value;
@@ -60,8 +65,8 @@ function rewrite(text,oldFile,newFile,root,moves) {
     const visit=(value,key='')=>{
       if(typeof value==='string') {
         if(/^(file_?name|original_?(file_?)?name|title|label)$/i.test(key))return value;
-        if(path.isAbsolute(value)||value.includes(root)||value.includes(slash(root)))return replaceAbsolute(value);
-        const m=moves.find(m=>slash(value).replace(/^\.\//,'')===m.from);return m?m.to:replaceAbsolute(value);
+        if(rootForms.some(form=>value.includes(form)))return replaceAbsolute(value);
+        return relativeMoves.get(slash(value).replace(/^\.\//,''))?.to??value;
       }
       if(Array.isArray(value))return value.map(item=>visit(item,key));
       if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,visit(v,k)]));
@@ -163,11 +168,12 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       if(to)(f.copy?copies:moves).push({from:f.file,to,external:true,unused:to.startsWith(unusedFolder+'/'),reason:f.reason});
     }
     const localMoves=moves.filter(move=>!move.external);
+    const referenceMoves=[...localMoves,...directoryMoves.filter(dir=>localMoves.some(move=>move.from.startsWith(dir.from+'/')))];
     const updates=[];
-    for(const t of texts) {
+    for(const t of referenceMoves.length?texts:[]) {
       if(t.relative.startsWith(unusedFolder+'/')||localMoves.some(move=>move.from===t.relative&&move.unused))continue;
       const move=localMoves.find(m=>m.from===t.relative),nextFile=move?path.join(root,move.to):t.file;
-      const next=rewrite(t.text,t.file,nextFile,root,[...localMoves,...directoryMoves]);
+      const next=rewrite(t.text,t.file,nextFile,root,referenceMoves);
       if(next!==t.text)updates.push({from:t.file,file:nextFile,original:t.text,next});
     }
     const pending=Array.from({length:13},(_,i)=>i+1).filter(n=>ctx.steps[n]?.state!=='completed'||ctx.imageReview.required?.includes(n));

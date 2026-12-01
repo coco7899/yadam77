@@ -37,10 +37,21 @@ export function sameFile(a,b) {
 function readDraft(file) {
   try {
     const data=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
-    const used=new Set(data.tracks?.flatMap(track=>track.segments?.map(segment=>segment.material_id)??[]));
-    return [...(data.materials?.videos??[]),...(data.materials?.audios??[])]
-      .filter(item=>typeof item.path==='string'&&path.isAbsolute(item.path)&&!item.path.startsWith('//'))
-      .map(item=>({file:path.normalize(item.path),used:used.has(item.id)}));
+    const sources=[];
+    function collect(draft,active){
+      const segments=draft.tracks?.flatMap(track=>track.segments??[])??[];
+      const used=new Set(segments.flatMap(segment=>[segment.material_id,...(segment.extra_material_refs??[])]));
+      for(const item of [...(draft.materials?.videos??[]),...(draft.materials?.audios??[])]){
+        if(typeof item.path==='string'&&path.isAbsolute(item.path)&&!item.path.startsWith('//')){
+          sources.push({file:path.normalize(item.path),used:active&&used.has(item.id)});
+        }
+      }
+      for(const compound of draft.materials?.drafts??[]){
+        if(compound.draft)collect(compound.draft,active&&used.has(compound.id));
+      }
+    }
+    collect(data,true);
+    return sources;
   } catch{return [];}
 }
 
