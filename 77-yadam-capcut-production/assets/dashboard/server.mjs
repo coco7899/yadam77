@@ -103,6 +103,7 @@ function stageResult(session,step,current,entry,text){
  catch(error){if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return empty;throw error;}
  if(!['야담작업','❤️야담작업'].some(name=>isInside(path.join(workspaceRoot,name),project)))return empty;
  const files=new Map();
+ const approvedOnly=step===3&&entry?.state==='completed';
  function add(value,label,detail){
   if(typeof value!=='string'||!value)return;
   const target=path.resolve(project,value);
@@ -117,8 +118,17 @@ function stageResult(session,step,current,entry,text){
  }
  if(step===2)add(synopsisPath(current,entry),'시놉시스');
  if(step===3){
-  add(entry?.approvedScript??current.approvedScriptPath??(entry?.state==='completed'?'더빙원고/본문종합/대본.md':null),'승인 대본');
-  add(entry?.artifact??current.scriptPath,'대본');
+  const approved=add(entry?.approvedScript??current.approvedScriptPath,'승인 대본');
+  if(approvedOnly){
+   if(!approved){
+    const recorded=Array.isArray(entry.resultFiles)?entry.resultFiles.find(file=>/^승인 대본(?:\s|$)/.test(file?.label??'')):null;
+    add(recorded?.path??recorded?.file,'승인 대본')
+     ||add('더빙원고/본문종합/대본.md','승인 대본')
+     ||add(entry?.artifact??current.scriptPath,'승인 대본');
+   }
+  }else{
+   add(entry?.artifact??current.scriptPath,'대본');
+  }
  }
  if(step===4){
   const manifest=add(entry?.dubbingVerification??current.dubbingVerificationPath??(entry?.state==='completed'&&!wasReset(step,current)?'더빙원고/분할더빙원고/분할검증.json':null),'분할 검증');
@@ -142,14 +152,16 @@ function stageResult(session,step,current,entry,text){
   if(value&&typeof value==='object'){add(value.path??value.file,value.label);return;}
   add(value);
  }
- addRecorded(entry?.resultFiles);
- for(const key of resultFields[step]??[]){
-  addRecorded(entry?.[key]);
-  addRecorded(current[key]);
- }
- for(const match of (text??'').matchAll(/\[([^\]\r\n]+)\]\((?:<([^>\r\n]+)>|([^()\r\n]+))\)/g)){
-  const target=match[2]??match[3];
-  if(!/^[a-z][a-z\d+.-]*:\/\//i.test(target)||path.isAbsolute(target))add(target,match[1]);
+ if(!approvedOnly){
+  addRecorded(entry?.resultFiles);
+  for(const key of resultFields[step]??[]){
+   addRecorded(entry?.[key]);
+   addRecorded(current[key]);
+  }
+  for(const match of (text??'').matchAll(/\[([^\]\r\n]+)\]\((?:<([^>\r\n]+)>|([^()\r\n]+))\)/g)){
+   const target=match[2]??match[3];
+   if(!/^[a-z][a-z\d+.-]*:\/\//i.test(target)||path.isAbsolute(target))add(target,match[1]);
+  }
  }
  const entries=[...files.values()];
  let folder=null;
@@ -183,7 +195,8 @@ function publicResult(data,step){
  const {text,files,folder,project}=data.result;
  let bodyCharacters;
  if(step===3){
-  const source=files.find(file=>/대본[^/]*\.md$/i.test(file.path))??files.find(file=>/대본[^/]*\.txt$/i.test(file.path));
+  const source=files.find(file=>file.label==='승인 대본'&&/\.(?:md|markdown|txt)$/i.test(file.path))
+   ??files.find(file=>/대본[^/]*\.md$/i.test(file.path))??files.find(file=>/대본[^/]*\.txt$/i.test(file.path));
   const body=(source?readText(path.join(project,source.path)):text)?.match(/(?:^|\n)#{1,6}[ \t]+본편[ \t]*\r?\n([\s\S]*?)(?=\r?\n#{1,6}[ \t]+마무리|$)/)?.[1];
   if(body)bodyCharacters=body.replace(/\r\n/g,'\n').split(/^#{1,6}[^\n]*\n/gm).map(part=>part.trim()).filter(Boolean).join('\n\n').length;
  }
