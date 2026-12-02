@@ -31,4 +31,16 @@ Codex를 다시 열고 **`$77-yadam-capcut-production`**을 선택하세요. 작
 
 기존 설치를 갱신할 때는 저장소에서 `git pull`을 실행한 뒤 위의 스킬 복사 명령을 다시 실행하세요. 이전 현황표 서버가 실행 중이면 종료한 뒤 Codex에서 **77**로 열면 현황표 프로그램이 갱신됩니다. 기존 채팅을 열면 이전 12단계 썸네일·업로드 기록은 13단계로 옮겨지고 새 12단계 고정화자는 미완료로 표시됩니다.
 
+## 카메라 연출 스킬을 다른 PC에서 사용하기
+
+77 야담 11단계의 카메라 선택·기법명·이동 시간 지침은 77 스킬에 포함되어 있습니다. 77 야담만 사용한다면 위 설치·갱신 절차로 적용됩니다.
+
+카메라 연출 스킬을 다른 영상 작업에서도 따로 쓰려면, 저장소에서 아래 폴더를 위와 같은 Codex 스킬 위치에 복사하고 Codex를 다시 여세요.
+
+```powershell
+Copy-Item -LiteralPath '.\resources\cinematic-camera-director' -Destination $skillsDir -Recurse -Force
+```
+
+이후 `$cinematic-camera-director`를 선택해 사용합니다. [원본 ZIP](resources/cinematic-camera-director-v2.zip), [스킬 문서](resources/cinematic-camera-director/SKILL.md), [카메라 무빙 가이드](resources/cinematic-camera-director/references/camera-movement-guide.md)도 저장소에서 확인할 수 있습니다.
+
 CapCut 연동과 이미지 생성은 새 PC의 Codex에서 사용할 수 있는 기능과 각 서비스 계정에 따릅니다. 작품 파일과 현황표 세션은 각 PC에 저장되므로, 기존 작품을 이어갈 경우 작업 자료를 별도로 옮긴 뒤 경로를 확인하세요.
