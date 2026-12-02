@@ -644,12 +644,13 @@ function renderStageResult(step,result,target){
    list.append(item);
    continue;
   }
-  const button=openButton(file.label,file.path);
-  button.className='result-file-link';
-  button.title='파일 탐색기에서 '+file.label+' 선택';
-  item.append(button);
-  if(file.detail)item.append(' · '+file.detail);
   const companion=companionFor.get(file.path);
+  const primaryFile=step===13&&companion?plainFiles.get(companion.toLowerCase()):file;
+  const button=openButton(primaryFile.label,primaryFile.path);
+  button.className='result-file-link';
+  button.title='파일 탐색기에서 '+primaryFile.label+' 선택';
+  item.append(button);
+  if(primaryFile.detail)item.append(' · '+primaryFile.detail);
   const txt=step===5&&file.label==='에셋목록'?null:documents.get(companion??file.path);
   if(txt){
    item.append(txtButton(txt,'TXT'));
