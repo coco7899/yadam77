@@ -3,6 +3,7 @@ import {createInterface} from 'node:readline';
 
 const requestTimeoutMs=45_000;
 const connectionError='Codex 서비스에 연결하지 못했습니다. 연결이 복구되면 이 단계의 시작 버튼을 다시 눌러 주세요.';
+const networkUnavailable=()=>Object.assign(Error(connectionError),{code:'CODEX_NETWORK_UNAVAILABLE'});
 
 export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
  let worker;
@@ -76,7 +77,7 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
     if(++job.networkWaits===2){
      job.networkFailed=true;
      void request('turn/interrupt',{threadId,turnId:turnId??job.turnId})
-      .catch(()=>job.reject(Error(connectionError)));
+      .catch(()=>job.reject(networkUnavailable()));
     }
     return;
    }
@@ -84,7 +85,7 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
    if(message.method==='item/started'||message.method==='item/completed')job.networkWaits=0;
    if(message.method==='item/completed'&&item?.type==='agentMessage')job.text=item.text;
    if(message.method==='turn/completed'){
-    if(job.networkFailed)job.reject(Error(connectionError));
+    if(job.networkFailed)job.reject(networkUnavailable());
     else if(turn.status==='completed')job.resolve(job.text);
     else job.reject(Error(turn.error?.message||'Codex 실행이 중단되었습니다. 다시 시도해 주세요.'));
    }

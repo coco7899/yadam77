@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
 
-const affectedStages = [8, 9, 10];
+const affectedStages = [8, 9, 11];
 const productionStages = [6, 7, ...affectedStages];
 const sceneImageName = /^(SC\d{3})(?=[_.-])[^/]*\.(?:jpe?g|png|webp)$/i;
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));

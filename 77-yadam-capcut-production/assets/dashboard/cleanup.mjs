@@ -35,10 +35,10 @@ function inventory(root) {
 function rewrite(text,oldFile,newFile,root,moves) {
   const rootForms=[root,slash(root),root.replaceAll('\\','\\\\')];
   const absoluteMoves=moves.flatMap(move=>{
-    const old=path.join(root,move.from),next=path.join(root,move.to);
+    const old=move.external?move.from:path.join(root,move.from),next=path.join(root,move.to);
     return [[old,next],[slash(old),slash(next)],[old.replaceAll('\\','\\\\'),next.replaceAll('\\','\\\\')]].map(([a,b])=>({a,b,directory:move.directory}));
   });
-  const relativeMoves=new Map(moves.map(move=>[move.from,move]));
+  const relativeMoves=new Map(moves.filter(move=>!move.external).map(move=>[move.from,move]));
   const replaceAbsolute=value=>{
     for(const {a,b,directory} of absoluteMoves){
       value=value.replaceAll(a,(match,offset,whole)=>{
@@ -65,7 +65,7 @@ function rewrite(text,oldFile,newFile,root,moves) {
     const visit=(value,key='')=>{
       if(typeof value==='string') {
         if(/^(file_?name|original_?(file_?)?name|title|label)$/i.test(key))return value;
-        if(rootForms.some(form=>value.includes(form)))return replaceAbsolute(value);
+        if(path.isAbsolute(value)||rootForms.some(form=>value.includes(form)))return replaceAbsolute(value);
         return relativeMoves.get(slash(value).replace(/^\.\//,''))?.to??value;
       }
       if(Array.isArray(value))return value.map(item=>visit(item,key));
@@ -84,7 +84,7 @@ function rewrite(text,oldFile,newFile,root,moves) {
     return '\u0000'+(links.length-1)+'\u0000';
   });
   text=replaceAbsolute(text);
-  for(const move of moves) {
+  for(const move of relativeMoves.values()) {
     text=text.replaceAll(move.from,(match,offset,whole)=>{
       const before=whole[offset-1]||'',suffix=whole.slice(offset+match.length);
       if(/[\/\\\p{L}\p{N}_-]/u.test(before)||/^[\/\\\p{L}\p{N}_-]/u.test(suffix)||/^\.[\p{L}\p{N}_]/u.test(suffix))return match;
@@ -131,10 +131,10 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     const stamp=hash(JSON.stringify({files:files.map(f=>[f.relative,f.size,f.mtime,f.ino]),current:fs.readFileSync(currentFile,'utf8'),steps:fs.readFileSync(stepsFile,'utf8'),imageReview}));
     return {session,stateDir,currentFile,stepsFile,current,steps,root,files,stamp,imageReview};
   }
-  function build(ctx) {
+  function build(ctx,mode) {
     const {root,files}=ctx,moves=[],copies=[],preserved=[];
     const texts=files.filter(f=>textTypes.has(path.extname(f.file).toLowerCase())).map(f=>({...f,text:fs.readFileSync(f.file,'utf8')}));
-    const sources=collectSources({root,files,topic:ctx.current.topic,records:[ctx.current,ctx.steps],workspace:workspaceRoot,locations:sourceLocations});
+    const sources=collectSources({root,files,topic:ctx.current.topic,records:[ctx.current,ctx.steps],workspace:workspaceRoot,locations:sourceLocations,moveOwned:mode==='precapcut',protectDrafts:mode!=='legacy'});
     const occupied=new Map(files.map(file=>[pathKey(file.file),file]));
     const externalStamp=sources.imports.map(f=>[f.file,f.to,f.copy,f.size,f.mtime,f.ino]);
     const stamp=hash(JSON.stringify([ctx.stamp,externalStamp,[...sources.pinned].sort()]));
@@ -151,7 +151,7 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     }
     for(const f of files) {
       if(f.relative.startsWith(unusedFolder+'/'))continue;
-      const name=path.basename(f.file),key=pathKey(f.file),pinned=sources.draft.has(key);
+      const name=path.basename(f.file),key=pathKey(f.file),pinned=sources.draft.has(key)||sources.protectedDraftPaths.has(key);
       const temp=/\.(?:tmp|part|bak|old)$/i.test(name);
       const counterpart=temp&&occupied.get(pathKey(f.file.replace(/\.(?:tmp|part|bak|old)$/i,'')));
       const emptyVideo=!f.relative.includes('/')&&f.size===0&&/\.(mp4|mov|webm|mkv)$/i.test(name);
@@ -159,16 +159,20 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
         !texts.some(t=>t.file!==f.file&&t.text.includes(name));
       const requested=unused?`${unusedFolder}/${f.relative}`:destination(f.relative);
       if(requested===f.relative){if(!f.relative.includes('/'))preserved.push({path:f.relative,reason:'프로젝트 루트 자료 유지'});continue;}
+      if(mode==='outputs'&&(!isOutput(requested)||pinned))continue;
+      if(mode==='precapcut'&&pinned){preserved.push({path:f.relative,reason:'CapCut 연결 경로 유지'});continue;}
       const to=reserve(f,requested,pinned?'copy':unused?'unused move':'internal move');
       if(to)(pinned?copies:moves).push({from:f.relative,to,unused,reason:pinned?'CapCut 연결 경로 유지':unused?'비어 있거나 동일한 임시 사본':''});
       if(pinned&&!f.relative.includes('/'))preserved.push({path:f.relative,reason:'CapCut 편집이 읽는 원래 경로 유지'});
     }
     for(const f of sources.imports){
+      if(mode==='outputs'&&(!isOutput(f.to)||f.copy))continue;
+      if(mode==='precapcut'&&(f.copy||/다른PC|백업/i.test(path.basename(f.file)))){preserved.push({path:f.file,reason:'CapCut 연결, 공용 자료 또는 백업 보관'});continue;}
       const to=reserve(f,f.to,f.copy?'copy':f.unused?'unused move':'external move');
       if(to)(f.copy?copies:moves).push({from:f.file,to,external:true,unused:to.startsWith(unusedFolder+'/'),reason:f.reason});
     }
     const localMoves=moves.filter(move=>!move.external);
-    const referenceMoves=[...localMoves,...directoryMoves.filter(dir=>localMoves.some(move=>move.from.startsWith(dir.from+'/')))];
+    const referenceMoves=[...moves,...directoryMoves.filter(dir=>localMoves.some(move=>move.from.startsWith(dir.from+'/')))];
     const updates=[];
     for(const t of referenceMoves.length?texts:[]) {
       if(t.relative.startsWith(unusedFolder+'/')||localMoves.some(move=>move.from===t.relative&&move.unused))continue;
@@ -176,26 +180,35 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       const next=rewrite(t.text,t.file,nextFile,root,referenceMoves);
       if(next!==t.text)updates.push({from:t.file,file:nextFile,original:t.text,next});
     }
-    const pending=Array.from({length:13},(_,i)=>i+1).filter(n=>ctx.steps[n]?.state!=='completed'||ctx.imageReview.required?.includes(n));
-    return {moves,copies,preserved,updates,pending,stamp};
+    const pending=Array.from({length:ctx.current.workflowOrderVersion===4?14:13},(_,i)=>i+1).filter(n=>n!==(mode==='precapcut'?10:0)&&(ctx.steps[n]?.state!=='completed'||ctx.imageReview.required?.includes(n)));
+    return {moves,copies,preserved,updates,pending,stamp,referenceMoves};
   }
-  async function preview(session) {
+  function isOutput(value){return /^본편최종결과\/[^/]+\.(?:mp4|mov|webm|mkv)$/i.test(value)||value.startsWith('유튜브업로드/');}
+  function checkMode(ctx,mode){
+    if(!['legacy','precapcut','outputs'].includes(mode))fail('정리 방식을 다시 선택해 주세요.');
+    if(mode==='precapcut'&&(ctx.current.workflowOrderVersion!==4||ctx.steps[9]?.state!=='completed'||ctx.imageReview.required?.includes(9)))fail('9단계 본편 검수를 완료한 뒤 폴더를 정리해 주세요.');
+  }
+  async function preview(session,mode='legacy') {
     const ctx=await context(session);if(locks.has(ctx.root))fail('이 작품의 폴더를 정리하고 있습니다.');
-    const plan=build(ctx),token=crypto.randomBytes(24).toString('hex');
+    checkMode(ctx,mode);
+    const plan=build(ctx,mode),token=crypto.randomBytes(24).toString('hex');
     for(const [k,v] of plans)if(v.expires<Date.now())plans.delete(k);
     if(plans.size>=20)plans.delete(plans.keys().next().value);
-    plans.set(token,{session,stamp:plan.stamp,expires:Date.now()+10*60*1000});
-    return {token,projectPath:ctx.root,topic:ctx.current.topic,moves:plan.moves,copies:plan.copies,preserved:plan.preserved,pending:plan.pending,referenceUpdates:plan.updates.length,canFinish:plan.pending.length===0,note:'다운로드·바탕화면 등에서 현재 작품으로 확인된 자료를 모읍니다. 사용하지 않은 자료는 별도 폴더에 넣고, CapCut이 읽는 원본과 공용 자료는 사본을 모읍니다.'};
+    plans.set(token,{session,mode,stamp:plan.stamp,expires:Date.now()+10*60*1000});
+    return {token,mode,projectPath:ctx.root,topic:ctx.current.topic,moves:plan.moves,copies:plan.copies,preserved:plan.preserved,pending:plan.pending,referenceUpdates:plan.updates.length,canFinish:mode!=='precapcut'&&plan.pending.length===0,note:mode==='precapcut'?'현재 작품으로 확인된 작업 자료를 지정 폴더로 이동하고 연결표 경로를 갱신합니다. 기존 CapCut 연결, 공용 자료, 다른 PC용 백업은 보관합니다.':mode==='outputs'?'완성 영상과 업로드 자료를 정리합니다. 편집용 이미지·음원·자막은 현재 위치에서 계속 사용합니다.':'현재 작품의 자료를 정리합니다.'};
   }
   async function execute(session,token) {
     const saved=plans.get(token);
     if(!saved||saved.session!==session||saved.expires<Date.now())fail('정리 미리보기가 만료되었습니다. 대상을 다시 확인해 주세요.');
     const ctx=await context(session);
     if(locks.has(ctx.root))fail('이 작품의 폴더를 정리하고 있습니다.');
-    const plan=build(ctx);
+    const mode=saved.mode;checkMode(ctx,mode);
+    const plan=build(ctx,mode);
     if(saved.stamp!==plan.stamp)fail('미리보기 이후 파일이나 진행 상태가 변경되었습니다. 정리 대상을 다시 확인해 주세요.');
     plans.delete(token);locks.add(ctx.root);
-    const moved=[],copied=[],written=[],createdDirs=[],stateOriginal=fs.readFileSync(ctx.currentFile),reportFile=path.join(ctx.root,'프로젝트안내.md');
+    const staged=mode==='precapcut';
+    const moved=[],copied=[],written=[],createdDirs=[],stateOriginal=fs.readFileSync(ctx.currentFile),stepsOriginal=fs.readFileSync(ctx.stepsFile),
+      reportFile=path.join(ctx.root,staged?'제작관리/10단계_폴더정리.md':'프로젝트안내.md');
     const reportOriginal=fs.existsSync(reportFile)?fs.readFileSync(reportFile):null;
     const recordFile=path.join(ctx.root,'00_제작진행.md');
     const recordOriginal=fs.existsSync(recordFile)?fs.readFileSync(recordFile):null;
@@ -227,28 +240,36 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       }
       for(const u of plan.updates){atomic(u.file,u.next);written.push(u);}
       for(const folder of [...requiredFolders,unusedFolder])target(path.join(ctx.root,folder));
-      const at=new Date().toISOString(),finished=plan.pending.length===0;
+      const at=new Date().toISOString(),finished=!staged&&plan.pending.length===0;
       const summary={at,moved:plan.moves.length,copied:plan.copies.length,unused:[...plan.moves,...plan.copies].filter(m=>m.unused).length,external:[...plan.moves,...plan.copies].filter(m=>m.external).length,layoutVersion:4,referenceUpdates:plan.updates.length,finished,pending:plan.pending};
-      const mapPath=value=>{if(typeof value==='string')for(const m of moved)value=value.split(m.from).join(m.to).split(slash(m.from)).join(slash(m.to));return value;};
-      const next=Object.fromEntries(Object.entries(ctx.current).map(([k,v])=>[k,mapPath(v)]));
-      next.folderCleanup=summary;next.projectStatus=finished?'finished':'in_progress';
-      if(ctx.current.projectStatus==='closed'&&!finished){next.status='awaiting_input';next.resumedAt=at;next.nextInput='같은 작품의 추가 작업을 채팅에서 이어가세요.';}
+      const rewriteState=file=>JSON.parse(rewrite(fs.readFileSync(file,'utf8'),file,file,ctx.root,plan.referenceMoves).replace(/^\uFEFF/,''));
+      const next=rewriteState(ctx.currentFile), nextSteps=rewriteState(ctx.stepsFile);
+      if(staged){
+        next.preCapcutFolderCleanup=summary;
+        nextSteps[10]={state:'completed',completionSource:'folder_cleanup',completedAt:at,resultText:`작품 자료 ${summary.moved}개 이동 · 문서 경로 ${summary.referenceUpdates}개 갱신`,resultFiles:[{label:'10단계 폴더 정리 기록',path:'제작관리/10단계_폴더정리.md'}]};
+        if(next.projectStatus!=='closed'&&nextSteps[11]?.state!=='completed')Object.assign(next,{step:11,status:'awaiting_input',nextInput:'11단계 CapCut PC 홈 등록'});
+      }else{next.folderCleanup=summary;next.projectStatus=finished?'finished':'in_progress';}
+      if(!staged&&ctx.current.projectStatus==='closed'&&!finished){next.status='awaiting_input';next.resumedAt=at;next.nextInput='같은 작품의 추가 작업을 채팅에서 이어가세요.';}
       if(finished){next.status='completed';next.nextInput='최종 폴더 정리 완료 · 프로젝트 마무리';}
+      atomic(ctx.stepsFile,JSON.stringify(nextSteps,null,2)+'\n');
       atomic(ctx.currentFile,JSON.stringify(next,null,2)+'\n');
-      atomic(snapshotFile,JSON.stringify({steps:ctx.steps,currentWork:next,chatId:session},null,2)+'\n');
-      const status=finished?'프로젝트 마무리 완료':'폴더 정리 완료 · 미완료 단계 유지';
+      atomic(snapshotFile,JSON.stringify({steps:nextSteps,currentWork:next,chatId:session},null,2)+'\n');
+      const status=staged?'10단계 폴더 정리 완료':finished?'프로젝트 마무리 완료':'폴더 정리 완료 · 미완료 단계 유지';
       const lines=['# 프로젝트 파일 안내','',`작품: ${ctx.current.topic||path.basename(ctx.root)}`,`정리 시각: ${new Date(at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})}`,`상태: ${status}`,'',`작품 폴더: \`${ctx.root}\``,'','- 더빙원고/본문종합, 분할더빙원고','- 이미지폴더/캐릭터, 에셋, 장면, 스타일참조, 제공원본','- 인트로영상/인트로이미지, 인트로영상, 제작자료','- 오디오자막소스/SRT, MP3, WAV','- 본편최종결과/: 본편 영상·편집소스·검수·CapCut인계','- 유튜브업로드/: 썸네일·제목·설명·태그','- 제작관리/: 원본대본·시놉시스·기획·기타 MD·JSON','- 사용하지않은 파일/: 미사용 자료·중복·빈 파일','',`이동 ${summary.moved}개 · 사본 ${summary.copied}개 · 미사용 보관 ${summary.unused}개 · 참조 갱신 ${summary.referenceUpdates}개`,'','CapCut과 제작 기록이 참조하는 외부 파일, 공용 소스의 원래 경로는 유지했습니다.'];
       if(plan.pending.length)lines.push('',`미완료 단계: ${plan.pending.join(', ')}. 실제 제작·검증 후 현황을 갱신해 주세요.`);
       if(plan.moves.length)lines.push('','## 이동',...plan.moves.map(m=>`- \`${m.from}\` → \`${m.to}\``));
       if(plan.copies.length)lines.push('','## 사본 보관',...plan.copies.map(m=>`- \`${m.from}\` → \`${m.to}\``));
       atomic(reportFile,lines.join('\n')+'\n');
-      if(recordOriginal){const marker='\n<!-- folder-cleanup -->';const existing=fs.readFileSync(recordFile,'utf8').split(marker)[0];atomic(recordFile,existing+marker+'\n\n## 최종 폴더 정리\n\n'+status+`\n\n[프로젝트 파일 안내](프로젝트안내.md) · 이동 ${summary.moved}개 · 사본 ${summary.copied}개 · 미사용 ${summary.unused}개\n`);}
-      return {...summary,message:status,reportPath:reportFile};
+      if(staged){
+        const existing=recordOriginal?fs.readFileSync(recordFile,'utf8'):'';
+        if(!existing.includes('## 10단계. 폴더 정리'))atomic(recordFile,existing.trimEnd()+'\n\n## 10단계. 폴더 정리\n\n[폴더 정리 기록](제작관리/10단계_폴더정리.md)\n');
+      }else if(recordOriginal){const marker='\n<!-- folder-cleanup -->';const existing=fs.readFileSync(recordFile,'utf8').split(marker)[0];atomic(recordFile,existing+marker+'\n\n## 최종 폴더 정리\n\n'+status+`\n\n[프로젝트 파일 안내](프로젝트안내.md) · 이동 ${summary.moved}개 · 사본 ${summary.copied}개 · 미사용 ${summary.unused}개\n`);}
+      return {...summary,mode,message:status,reportPath:reportFile};
     } catch(error) {
       for(const u of written.reverse())atomic(u.file,u.original);
       for(const m of moved.reverse())if(fs.existsSync(m.to))moveFile(m.to,m.from);
       for(const file of copied.reverse())if(fs.existsSync(file))fs.unlinkSync(file);
-      atomic(ctx.currentFile,stateOriginal);
+      atomic(ctx.currentFile,stateOriginal);atomic(ctx.stepsFile,stepsOriginal);
       for(const [file,original] of [[reportFile,reportOriginal],[recordFile,recordOriginal],[snapshotFile,snapshotOriginal]]){if(original)atomic(file,original);else if(fs.existsSync(file))fs.unlinkSync(file);}
       for(const dir of createdDirs.sort((a,b)=>b.length-a.length))if(fs.existsSync(dir)&&fs.readdirSync(dir).length===0)fs.rmdirSync(dir);
       throw error;
@@ -279,11 +300,13 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     return {closed:true,message,closedAt:at};
   }
   async function completeStage(session,expectedProjectPath,step) {
-    if(![10,11,12].includes(step))fail('사용자 완료 버튼은 10~12단계에만 사용할 수 있습니다.');
     const ctx=await context(session);
+    const upgraded=ctx.current.workflowOrderVersion===4;
+    if(!(upgraded?[11,12,13]:[10,11,12]).includes(step))fail('사용자 완료 버튼은 CapCut·인트로·고정화자 단계에서 사용할 수 있습니다.');
+    if(upgraded&&step===11&&ctx.steps[10]?.state!=='completed'&&ctx.steps[11]?.state!=='completed')fail('10단계 폴더 정리를 완료한 뒤 CapCut 인계를 확인해 주세요.');
     if(expectedProjectPath!==ctx.current.projectPath)fail('현재 작품이 변경되었습니다. 현황표를 새로고침해 주세요.');
     if(locks.has(ctx.root))fail('폴더 정리가 끝난 후 완료를 표시해 주세요.');
-    if(ctx.current.workflowOrderVersion!==3)fail('77로 현황표를 다시 열어 단계 순서를 갱신해 주세요.');
+    if(![3,4].includes(ctx.current.workflowOrderVersion))fail('77로 현황표를 다시 열어 단계 순서를 갱신해 주세요.');
     const affected=ctx.imageReview.required??[];
     const review=affected.includes(step);
     if(review&&affected.some(n=>n===8||n===9))fail('새 이미지의 8·9단계 검수 후 CapCut 인계 완료를 표시해 주세요.');
@@ -297,8 +320,8 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       entry.reviewedImageRevision=ctx.imageReview.revision;
     }
     const steps={...ctx.steps,[step]:entry};
-    const pending=Array.from({length:13},(_,i)=>i+1).filter(n=>steps[n]?.state!=='completed'||(n!==step&&affected.includes(n)));
-    const current={...ctx.current,projectStatus:pending.length?'in_progress':'finished',status:pending.length?'awaiting_input':'completed',step:pending[0]||13,nextInput:pending.length?`${pending[0]}단계 작업을 채팅에서 이어가세요.`:'제작 단계 완료 · 폴더 정리 또는 프로젝트 종료를 선택하세요.'};
+    const pending=Array.from({length:upgraded?14:13},(_,i)=>i+1).filter(n=>steps[n]?.state!=='completed'||(n!==step&&affected.includes(n)));
+    const current={...ctx.current,projectStatus:pending.length?'in_progress':'finished',status:pending.length?'awaiting_input':'completed',step:pending[0]||(upgraded?14:13),nextInput:pending.length?`${pending[0]}단계 작업을 채팅에서 이어가세요.`:'제작 단계 완료 · 폴더 정리 또는 프로젝트 종료를 선택하세요.'};
     if(ctx.current.projectStatus==='closed')current.resumedAt=at;
     const snapshot=path.join(ctx.root,'현황표상태.json'),record=path.join(ctx.root,'00_제작진행.md');
     const originals=[ctx.currentFile,ctx.stepsFile,snapshot,record].map(file=>[file,fs.existsSync(file)?fs.readFileSync(file):null]);
@@ -323,7 +346,7 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
     }
     const resetAt=new Date().toISOString();
     const next={
-      skill:'77-yadam-capcut-production',workflowOrderVersion:3,dashboardSession:session,
+      skill:'77-yadam-capcut-production',workflowOrderVersion:4,dashboardSession:session,
       step:0,status:'idle',projectPath:null,topic:null,duration:null,
       nextInput:'1단계 주제·길이 선택',interactionMode:'chat_with_read_only_dashboard',resetAt
     };
@@ -338,7 +361,7 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
   }
 
   function restartStage(session,{step,expectedProjectPath,resetAt:expectedResetAt},{carryFields=[]}={}) {
-    if(!Number.isInteger(step)||step<1||step>13)fail('초기화할 단계를 확인해 주세요.');
+    if(!Number.isInteger(step)||step<1||step>14)fail('초기화할 단계를 확인해 주세요.');
     const {stateDir,currentFile,stepsFile}=sessionFiles(session);
     const current=json(currentFile), steps=json(stepsFile);
     if(current.dashboardSession!==session||(current.projectPath??null)!==expectedProjectPath||(current.resetAt??null)!==expectedResetAt){

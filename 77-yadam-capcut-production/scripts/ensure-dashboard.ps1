@@ -49,7 +49,7 @@ function Get-DashboardHealth([int]$TimeoutMs = 700) {
 
 function Test-Dashboard($health) {
     return $health -and $health.service -eq 'lala-yadam-dashboard' -and $health.version -eq 2 -and
-        $health.workflowOrderVersion -eq 3 -and $health.sceneImageReviewChoice -eq $true -and $health.imageReviewBackground -eq $true -and $health.usageNoticeVersion -eq 1 -and $health.projectReset -eq $true -and $health.topicChoiceVersion -eq 3 -and $health.topicCandidatesOnDemand -eq $true -and $health.synopsisReader -eq $true -and $health.stageRunner -eq $true -and $health.stageActivityVersion -eq 1 -and $health.resultFileLinks -eq $true -and $health.resultFileOpenVersion -eq 3 -and $health.resultTxtVersion -eq 3 -and [IO.Path]::GetFullPath($health.root) -eq $DashboardRoot
+        $health.workflowOrderVersion -eq 4 -and $health.sceneImageReviewChoice -eq $true -and $health.imageReviewBackground -eq $true -and $health.usageNoticeVersion -eq 1 -and $health.projectReset -eq $true -and $health.topicChoiceVersion -eq 3 -and $health.topicCandidatesOnDemand -eq $true -and $health.synopsisReader -eq $true -and $health.stageRunner -eq $true -and $health.stageActivityVersion -eq 1 -and $health.resultFileLinks -eq $true -and $health.resultFileOpenVersion -eq 3 -and $health.resultTxtVersion -eq 3 -and [IO.Path]::GetFullPath($health.root) -eq $DashboardRoot
 }
 
 function Confirm-RunningDashboard {
@@ -68,7 +68,7 @@ if (-not $serverRunning) {
     # Refresh only shipped program files. Saved sessions and channel settings are outside this list.
     $bundledRoot = Join-Path $skillRoot 'assets\dashboard'
     New-Item -ItemType Directory -Path (Join-Path $DashboardRoot 'dist') -Force | Out-Null
-    foreach ($file in @('server.mjs','cleanup.mjs','cleanup-sources.mjs','project-layout.mjs','scene-image-review.mjs','stage-runner.mjs','codex-worker.mjs','result-text.mjs','result-explorer.mjs','dist\app.js','dist\index.html','dist\style.css')) {
+    foreach ($file in @('server.mjs','workflow.mjs','cleanup.mjs','cleanup-sources.mjs','project-layout.mjs','scene-image-review.mjs','stage-runner.mjs','codex-worker.mjs','result-text.mjs','result-explorer.mjs','dist\app.js','dist\index.html','dist\style.css')) {
         $source = Join-Path $bundledRoot $file
         $target = Join-Path $DashboardRoot $file
         if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
@@ -93,45 +93,14 @@ if ($NewSession -or -not [IO.File]::Exists($statusPath) -or -not [IO.File]::Exis
     }
     if ($NewSession -or -not [IO.File]::Exists($statusPath)) { [IO.File]::WriteAllText($statusPath,'{}') }
     if ($NewSession -or -not [IO.File]::Exists($currentPath)) {
-        @{skill='77-yadam-capcut-production';workflowOrderVersion=3;dashboardSession=$ChatId;step=0;status='idle';projectPath=$null;topic=$null;duration=$null;nextInput='1단계 주제·길이 선택';interactionMode='chat_with_read_only_dashboard';resetAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json | Set-Content -LiteralPath $currentPath -Encoding utf8
+        @{skill='77-yadam-capcut-production';workflowOrderVersion=4;dashboardSession=$ChatId;step=0;status='idle';projectPath=$null;topic=$null;duration=$null;nextInput='1단계 주제·길이 선택';interactionMode='chat_with_read_only_dashboard';resetAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json | Set-Content -LiteralPath $currentPath -Encoding utf8
     }
 }
-# Migrate only this chat to the 13-stage workflow.
+# The dashboard server migrates numbered stage records on the first API request.
 if (Test-Path -LiteralPath $currentPath) {
     $current = Get-Content -LiteralPath $currentPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($current.dashboardSession -and $current.dashboardSession -ne $ChatId) { throw '채팅별 현황표 연결 검증 실패' }
-    $version = [int]$current.workflowOrderVersion
     $changed = $false
-    if ($version -lt 3) {
-        $oldSteps = Get-Content -LiteralPath $statusPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        $mapped = [ordered]@{}
-        foreach ($item in $oldSteps.PSObject.Properties) {
-            $key = $item.Name
-            if ($version -lt 2) {
-                $key = switch ($key) { '10' {'11'} '11' {'13'} '12' {'10'} default {$key} }
-            } elseif ($key -eq '12') { $key = '13' }
-            $mapped[$key] = $item.Value
-        }
-        $orderedSteps = [ordered]@{}
-        foreach ($n in 1..13) {
-            $key = [string]$n
-            if ($mapped.Contains($key)) { $orderedSteps[$key] = $mapped[$key] }
-        }
-        $orderedSteps | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
-        $current | Add-Member -NotePropertyName workflowOrderVersion -NotePropertyValue 3 -Force
-        if ($current.projectStatus -eq 'closed') {
-            $current.step = if ($version -lt 2) {
-                switch ($current.step) { 10 {11} 11 {13} 12 {10} default {$current.step} }
-            } elseif ($current.step -eq 12) { 13 } else { $current.step }
-        } elseif ($current.projectPath) {
-            $next = 1..13 | Where-Object { $orderedSteps[[string]$_].state -ne 'completed' } | Select-Object -First 1
-            $current.step = $next
-            $current.status = 'awaiting_input'
-            $current | Add-Member -NotePropertyName projectStatus -NotePropertyValue 'in_progress' -Force
-            $current | Add-Member -NotePropertyName nextInput -NotePropertyValue "${next}단계 작업을 채팅에서 이어가세요." -Force
-        }
-        $changed = $true
-    }
     $legacyRoot = Join-Path (Split-Path $DashboardRoot -Parent) '야담작업'
     $heartRoot = Join-Path (Split-Path $DashboardRoot -Parent) '❤️야담작업'
     if ($current.projectPath -and $current.projectPath.StartsWith($legacyRoot + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -and -not [IO.Directory]::Exists($current.projectPath)) {

@@ -4,8 +4,9 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openResultInExplorer} from './result-explorer.mjs';
 import {createCleanup} from './cleanup.mjs';
+import {migrateSession,workflowVersion} from './workflow.mjs';
 import {createSceneImageReview} from './scene-image-review.mjs';
-import {appendTopicCandidates,createStageRunner} from './stage-runner.mjs';
+import {appendTopicCandidates,createStageRunner,localTopicBatch} from './stage-runner.mjs';
 import {introVideoPrompts, prepareResultTxt, presenterDraft, queueResultTxt, readText, resultTxtPrompt, topicResult} from './result-text.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.PORT||8790);
@@ -37,10 +38,11 @@ const resultFields={
  7:['report','data','reviewPath','sceneImageReviewPath'],
  8:['data','linkPath','imageConnectionPath'],
  9:['report','finalMp4','videoPath','verificationPath','bodyVideoPath','bodyVideoVerificationPath'],
- 10:['reportPath','capCutWebDraftReportPath'],
- 11:['planPath','startImages','introPlanPath','introStartImages'],
- 12:['presenterPlanPath','report','videoPath'],
- 13:['report','thumbnailPath','descriptionPath','uploadPackagePath']
+ 10:['folderCleanupReportPath'],
+ 11:['reportPath','capCutWebDraftReportPath'],
+ 12:['planPath','startImages','introPlanPath','introStartImages'],
+ 13:['presenterPlanPath','report','videoPath'],
+ 14:['report','thumbnailPath','descriptionPath','uploadPackagePath']
 };
 const stageMetadata={
  2:['synopsisSummary','targetNarrationMinutes','targetSpokenCharacters'],
@@ -50,10 +52,11 @@ const stageMetadata={
  7:['sceneImages','sceneMatch'],
  8:['imageConnectionTable'],
  9:['mainRender'],
- 10:['capCutWebDraft','capCutDraft'],
- 11:['intro','introVideo'],
- 12:['fixedNarrator'],
- 13:['uploadPackage']
+ 10:['preCapcutFolderCleanup'],
+ 11:['capCutWebDraft','capCutDraft'],
+ 12:['intro','introVideo'],
+ 13:['fixedNarrator'],
+ 14:['uploadPackage']
 };
 const wasReset=(step,current)=>step>=(current.restartFromStep??(current.dubbingRestartAt?4:Infinity));
 const synopsisPath=(current,entry)=>entry?.synopsisFile??entry?.synopsisPath??current.synopsisFile??current.synopsisPath??
@@ -61,7 +64,7 @@ const synopsisPath=(current,entry)=>entry?.synopsisFile??entry?.synopsisPath??cu
 function read(file,fallback={}){try{return JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))}catch(e){if(e.code==='ENOENT')return fallback;throw e}}
 function reviewKey(current,steps){
  return JSON.stringify([current.dashboardSession,current.projectPath,current.topic,current.resetAt,
-  [6,7,8,9,10].map(step=>[steps[step]?.state,steps[step]?.reviewedImageRevision])]);
+  [6,7,8,9,11].map(step=>[steps[step]?.state,steps[step]?.reviewedImageRevision])]);
 }
 function reviewImages(stateDir,current,steps,choice){
  if(!current.projectPath)return Promise.resolve({});
@@ -101,6 +104,7 @@ function stageResult(session,step,current,entry,text){
  let project;
  try{project=fs.realpathSync.native(current.projectPath);}
  catch(error){if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return empty;throw error;}
+ if(step===10&&!fs.statSync(project).isDirectory())return empty;
  if(!['야담작업','❤️야담작업'].some(name=>isInside(path.join(workspaceRoot,name),project)))return empty;
  const files=new Map();
  const approvedOnly=step===3&&entry?.state==='completed';
@@ -165,7 +169,8 @@ function stageResult(session,step,current,entry,text){
  }
  const entries=[...files.values()];
  let folder=null;
- if(entries.length){
+ if(step===10)folder='.';
+ else if(entries.length){
   folder=path.dirname(path.resolve(project,entries[0].path));
   while(entries.some(file=>!isInside(folder,path.resolve(project,file.path))))folder=path.dirname(folder);
   folder=path.relative(project,folder).split(path.sep).join('/')||'.';
@@ -180,7 +185,7 @@ function resultData(session,stateDir,step){
  const synopsis=step===2?findSynopsis(session,current,entry):null;
  const text=synopsis?readText(synopsis.file):runner.result(session,step,current)??entry?.resultText??(step===1?topicResult(current):null);
  const result=stageResult(session,step,current,entry,text);
- if(!text&&!result.files.length&&entry?.state!=='completed'&&!entry?.note)return null;
+ if(!text&&!result.files.length&&!result.folder&&entry?.state!=='completed'&&!entry?.note)return null;
  return {current,entry,result,revision:synopsis?.revision};
 }
 
@@ -201,7 +206,7 @@ function publicResult(data,step){
   if(body)bodyCharacters=body.replace(/\r\n/g,'\n').split(/^#{1,6}[^\n]*\n/gm).map(part=>part.trim()).filter(Boolean).join('\n\n').length;
  }
  let videoPrompts;
- if(step===11){
+ if(step===12){
   const prompts=new Map();
   for(const document of data.documents){
    if(!/\.(?:md|markdown|txt)$/i.test(document.id))continue;
@@ -215,7 +220,7 @@ function publicResult(data,step){
   videoPrompts=[...prompts.values()].sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
  }
  let narratorDraft;
- if(step===12){
+ if(step===13){
   for(const document of data.documents){
    if(!/\.(?:md|markdown|txt)$/i.test(document.id))continue;
    narratorDraft=presenterDraft(readText(document.path));
@@ -259,8 +264,10 @@ function updateTopicChoice(session,stateDir,input,showNext){
  if(showNext){
   const batchNumber=selection.batchNumber??0;
   if(batchNumber!==input.batchNumber)throw Error('이미 후보가 바뀌었습니다. 화면을 확인해 주세요.');
-  const [nextBatch,...remaining]=selection.alternativeBatches??[];
+  runner.ensureIdle(session);
+  const [preparedBatch,...remaining]=selection.alternativeBatches??[];
   if(current.topic||!selection.candidates?.length)throw Error('아직 선택할 주제 후보가 없습니다.');
+  const nextBatch=preparedBatch??(!runner.snapshot(session,current).available?localTopicBatch(selection):null);
   if(!nextBatch?.length)return {run:runner.start(session,{step:1,expectedProjectPath:null,resetAt:current.resetAt??null},[],batchNumber)};
   current.topicSelection={...appendTopicCandidates(selection,nextBatch),alternativeBatches:remaining};
  }else{
@@ -293,10 +300,13 @@ function updateTopicChoice(session,stateDir,input,showNext){
 http.createServer(async(req,res)=>{
  if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host))return reply(res,403,{error:'Local access only'});
  const url=new URL(req.url,`http://127.0.0.1:${port}`);const route=url.pathname;
- if(route==='/api/health')return reply(res,200,{service:'lala-yadam-dashboard',version:2,workflowOrderVersion:3,sceneImageReview:true,sceneImageReviewChoice:true,imageReviewBackground:true,usageNoticeVersion:1,projectReset:true,dubbingRestart:true,stageRestart:true,topicChoice:true,topicChoiceVersion:3,topicCandidatesOnDemand:true,synopsisReader:true,stageRunner:true,stageActivityVersion:1,sharedStageRunner:true,stageWorkerPid:runner.workerPid(),resultFileLinks:true,resultFileOpenVersion:3,resultTxtVersion:3,stageRunnerAvailable:runner.snapshot(null,{}).available,pid:process.pid,root});
+ if(route==='/api/health')return reply(res,200,{service:'lala-yadam-dashboard',version:2,workflowOrderVersion:workflowVersion,sceneImageReview:true,sceneImageReviewChoice:true,imageReviewBackground:true,usageNoticeVersion:1,projectReset:true,dubbingRestart:true,stageRestart:true,topicChoice:true,topicChoiceVersion:3,topicCandidatesOnDemand:true,synopsisReader:true,stageRunner:true,stageActivityVersion:1,sharedStageRunner:true,stageWorkerPid:runner.workerPid(),resultFileLinks:true,resultFileOpenVersion:3,resultTxtVersion:3,stageRunnerAvailable:runner.snapshot(null,{}).available,pid:process.pid,root});
  const session=url.searchParams.get('session');
  if(session!==null&&!/^[a-zA-Z0-9_-]{1,96}$/.test(session))return reply(res,400,{error:'Invalid session'});
  const stateDir=session?path.join(base,'sessions',session):base;
+ if(session&&route.startsWith('/api/')){
+  try{migrateSession(stateDir,session);}catch(error){return reply(res,503,{error:'단계 순서를 갱신하지 못했습니다: '+error.message});}
+ }
  const topicChoiceRoute=route==='/api/topic-choice'||route==='/api/topic-choice/next';
  const resultTxtRoute=route==='/api/steps/result/txt';
  const restartRoute=route==='/api/steps/restart'||route==='/api/steps/restart-dubbing';
@@ -309,7 +319,7 @@ http.createServer(async(req,res)=>{
    if(session&&pendingActions.has(session)&&route!=='/api/channel')throw Error('앞서 누른 작업을 처리 중입니다.');
    if(resultTxtRoute){
     const {step,id,expectedProjectPath,resetAt}=input;
-    if(!session||!Number.isInteger(step)||step<1||step>13||typeof id!=='string')throw Error('확인할 TXT 결과를 선택해 주세요.');
+    if(!session||!Number.isInteger(step)||step<1||step>14||typeof id!=='string')throw Error('확인할 TXT 결과를 선택해 주세요.');
     const current=read(path.join(stateDir,'current-work.json'));
     if(current.dashboardSession!==session||(current.projectPath??null)!==expectedProjectPath||(current.resetAt??null)!==resetAt)throw Error('현재 작품의 결과를 다시 열어 주세요.');
     const document=prepareStageResult(session,stateDir,step)?.documents.find(file=>file.id===id);
@@ -331,7 +341,7 @@ http.createServer(async(req,res)=>{
    if(route==='/api/steps/result/open'){
     const current=read(path.join(stateDir,'current-work.json'));
     const {step,file,expectedProjectPath}=input;
-    if(!session||!Number.isInteger(step)||step<1||step>13||current.projectPath!==expectedProjectPath)throw Error('현재 작품의 결과를 다시 열어 주세요.');
+    if(!session||!Number.isInteger(step)||step<1||step>14||current.projectPath!==expectedProjectPath)throw Error('현재 작품의 결과를 다시 열어 주세요.');
     const result=resultData(session,stateDir,step)?.result;
     if(!result)throw Error('현재 단계의 결과가 없습니다.');
     await openResultInExplorer(current,result,file);
@@ -340,7 +350,7 @@ http.createServer(async(req,res)=>{
    if(route==='/api/steps/run'){
     if(!session)throw Error('현재 채팅의 현황표를 열어 주세요.');
     if(input.step===2)return reply(res,409,{error:'채팅에 “2”를 보내면 시놉시스를 시작합니다.'});
-    if(![8,9,10].includes(input.step))return reply(res,202,runner.start(session,input));
+    if(![8,9,11].includes(input.step))return reply(res,202,runner.start(session,input));
     runner.ensureIdle(session);
     const current=read(path.join(stateDir,'current-work.json'));
     const steps=read(path.join(stateDir,'steps.json'));
@@ -388,7 +398,7 @@ http.createServer(async(req,res)=>{
     try{prepareStageResult(session,stateDir,input.step);}catch(error){console.warn('Could not prepare completed-stage TXT:',error.message);}
     return reply(res,200,completed);
    }
-   const result=await stateAction(session,()=>route==='/api/project/close'?cleanup.closeProject(session,input.expectedProjectPath):route.endsWith('/preview')?cleanup.preview(session):cleanup.execute(session,input.token));
+   const result=await stateAction(session,()=>route==='/api/project/close'?cleanup.closeProject(session,input.expectedProjectPath):route.endsWith('/preview')?cleanup.preview(session,input.mode==='precapcut'?'precapcut':'outputs'):cleanup.execute(session,input.token));
    return reply(res,200,result);
   }catch(error){return reply(res,409,{error:error.message});}
  }
@@ -400,7 +410,7 @@ http.createServer(async(req,res)=>{
    const cachedReview=sceneReviews.get(stateDir)?.result;
    const imageReview=cachedReview?.key===reviewKey(current,steps)?cachedReview.value:{};
    const synopsisRevision=findSynopsis(session,current,steps[2])?.revision??null;
-   const resultSteps=Array.from({length:13},(_,index)=>index+1).filter(step=>{
+   const resultSteps=Array.from({length:14},(_,index)=>index+1).filter(step=>{
     if(!session||current.dashboardSession!==session)return false;
     const entry=steps[step];
     if(step===1&&current.topic)return true;
@@ -419,7 +429,7 @@ http.createServer(async(req,res)=>{
   }
   if(route==='/api/steps/result'){
    const step=Number(url.searchParams.get('step'));
-   if(!session||!Number.isInteger(step)||step<1||step>13)return reply(res,400,{error:'확인할 단계를 선택해 주세요.'});
+   if(!session||!Number.isInteger(step)||step<1||step>14)return reply(res,400,{error:'확인할 단계를 선택해 주세요.'});
    const data=prepareStageResult(session,stateDir,step);
    return data?reply(res,200,publicResult(data,step)):reply(res,404,{error:'아직 저장된 작업 결과가 없습니다.'});
   }

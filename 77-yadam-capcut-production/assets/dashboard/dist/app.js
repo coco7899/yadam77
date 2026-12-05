@@ -1,6 +1,5 @@
-const legacySteps=['주제 선택','시놉시스','대본 작성·두 번 검수','더빙용 원고 확정','스타일·캐릭터·참조 에셋','이미지프롬프트생성','파일 검증·스토리 매칭\n(SRT, MP3 파일 제공)','이미지 연결표','본편 렌더링·검수','인트로 제작','썸네일·업로드 준비','CapCut으로 보내기'];
 const currentSteps=['주제 선택','시놉시스','대본 작성·두 번 검수','더빙용 원고 확정','스타일·캐릭터·참조 에셋','이미지프롬프트생성','파일 검증·스토리 매칭\n(SRT, MP3 파일 제공)','이미지 연결표','본편 렌더링·검수','CapCut으로 보내기','인트로 제작','썸네일·업로드 준비'];
-const expandedSteps=[...currentSteps.slice(0,11),'페르소나 고정화자 나레이션\n(별도 영상제작권유)',currentSteps[11]];
+const expandedSteps=[...currentSteps.slice(0,9),'폴더 정리',...currentSteps.slice(9,11),'페르소나 고정화자 나레이션\n(별도 영상제작권유)',currentSteps[11]];
 let steps=expandedSteps;
 let projectClosed=false,activeProjectPath=null,projectCloseBusy=false;
 let stageCompleteBusy=null;
@@ -9,7 +8,7 @@ let dashboardWork={};
 let dashboardSynopsisRevision=null;
 let dashboardStageResetOnly=false;
 let openStageResult=null;
-const session=new URLSearchParams(location.search).get('session');const query=session?'?session='+encodeURIComponent(session):'';const container=document.getElementById('steps');const cleanupAction=document.getElementById('cleanup-action');let statuses={};let signature='';let fetching=false;
+const session=new URLSearchParams(location.search).get('session');const query=session?'?session='+encodeURIComponent(session):'';const container=document.getElementById('steps');let statuses={};let signature='';let fetching=false;
 const resetButton=document.getElementById('project-reset');
 const resetError=document.getElementById('project-reset-error');
 const chatGuide=document.getElementById('chat-guide');
@@ -203,25 +202,34 @@ function paint(){
    resultButton.type='button';
    resultButton.className='quiet stage-result-toggle';
    const expanded=openStageResult?.id===resultKey;
-   resultButton.textContent=expanded?(n===11?'결과 접기':'접기'):'결과 보기';
+   resultButton.textContent=expanded?(n===12?'결과 접기':'접기'):'결과 보기';
    resultButton.setAttribute('aria-expanded',String(expanded));
    resultButton.setAttribute('aria-controls','stage-result-panel');
    resultButton.addEventListener('click',()=>void toggleStageResult(n,resultKey));
    card.append(resultButton);
   }
-  if(n>=10&&n<=12){
+  if(n===10){
    const button=document.createElement('button');
-   const blocked=review&&n===10&&(required.has(8)||required.has(9));
+   button.type='button';button.className='stage-complete';
+   button.textContent=complete(10)?'폴더 정리 다시 확인':'폴더 정리';
+   button.disabled=!session||!activeProjectPath||!complete(9)||required.has(9)||cleanupBusy||projectCloseBusy||stageCompleteBusy!==null||dashboardRunner.busy;
+   if(!complete(9)||required.has(9))button.title='9단계 본편 검수 완료 후 폴더를 정리할 수 있어요.';
+   button.addEventListener('click',()=>void openCleanup('precapcut'));
+   card.append(button);
+  }
+  if(n>=11&&n<=13){
+   const button=document.createElement('button');
+   const blocked=n===11&&(!complete(10)||review&&(required.has(8)||required.has(9)));
    button.type='button';
    button.className='stage-complete';
    button.textContent=complete(n)?'완료됨':stageCompleteBusy===n?'저장 중…':'완료';
    button.setAttribute('aria-label',`${n}단계 ${title} ${button.textContent}`);
    button.disabled=!activeProjectPath||complete(n)||blocked||stageCompleteBusy!==null||cleanupBusy||projectCloseBusy||dashboardRunner.busy;
-   if(blocked)button.title='새 이미지의 8·9단계 검수 후 CapCut 인계를 완료할 수 있어요.';
+   if(blocked)button.title='9단계 검수와 10단계 폴더 정리 후 CapCut 인계를 완료할 수 있어요.';
    button.addEventListener('click',()=>completeStageFromCard(n));
    card.append(button);
   }
-  container.insertBefore(card,cleanupAction);
+  container.append(card);
  });
  if(openStageResult){
   const {step,id}=openStageResult;
@@ -280,7 +288,7 @@ function topicRadio(name,value,title,details,summary){
 function updateTopicButton(){
  const nextRun=dashboardRunner.runs[1];
  const generating=requestingMoreTopics||(nextRun?.moreTopics&&nextRun.phase==='running');
- topicNext.hidden=Boolean(dashboardWork.topic)||(!dashboardRunner.available&&!dashboardWork.topicSelection?.alternativeBatches?.length);
+ topicNext.hidden=Boolean(dashboardWork.topic);
  topicOtherHelp.hidden=Boolean(dashboardWork.topic)||!topicNext.hidden;
  topicNext.textContent=generating?'추가 후보 만드는 중…':'후보 더 보기';
  topicNext.disabled=topicBusy||dashboardRunner.busy;
@@ -300,6 +308,7 @@ function notifyStage(text){
 }
 
 function stageResultKey(step){
+ if(step===10&&dashboardWork.projectPath)return JSON.stringify([dashboardWork.projectPath,step,dashboardWork.resetAt]);
  if(step===1&&dashboardWork.topic)return JSON.stringify([dashboardWork.resetAt,step,dashboardWork.topic]);
  if(step===2&&dashboardSynopsisRevision)return JSON.stringify([dashboardWork.projectPath,step,dashboardSynopsisRevision]);
  const run=dashboardRunner.runs[step];
@@ -465,7 +474,7 @@ function appendResultText(target,text,title){
 }
 
 function renderStageResult(step,result,target){
- if(step===12){
+ if(step===13){
   const summary=statuses[step]?.resultText??result.text??'';
   const quote=summary.match(/^ {0,3}>[^\r\n]*(?:\r?\n {0,3}>[^\r\n]*)*/m)?.[0];
   const draft=result.narratorDraft??quote?.replace(/^ {0,3}>[ \t]?/gm,'').trim();
@@ -492,7 +501,7 @@ function renderStageResult(step,result,target){
  const section=document.createElement('section');
  section.className='result-files';
  if(step===1)renderSelectedTopic(section);
- if(step===11){
+ if(step===12){
   const note=document.createElement('p');
   const emphasis=document.createElement('strong');
   emphasis.textContent='쇼츠용 9:16 이미지는 요청할 때만 생성합니다.';
@@ -543,7 +552,7 @@ function renderStageResult(step,result,target){
     title.textContent=documentInfo.name;
     const body=document.createElement('pre');
     const sceneRows=/^(\|[ \t]*I\d{2,}(?:-[A-Z])?[ \t]*\|[^\r\n]*)(\r?\n)(?=\|[ \t]*I\d{2,}(?:-[A-Z])?[ \t]*\|)/gm;
-    const previewText=step===11?documentResult.text.replace(sceneRows,'$1$2$2'):documentResult.text;
+    const previewText=step===12?documentResult.text.replace(sceneRows,'$1$2$2'):documentResult.text;
     appendResultText(body,previewText,dashboardWork.topic);
     body.tabIndex=0;
     body.setAttribute('aria-label',documentInfo.name+' 원문');
@@ -576,7 +585,7 @@ function renderStageResult(step,result,target){
   return button;
  }
  if(result.folder&&!curatedResults){
-  const folder=openButton('저장 폴더 열기',null);
+  const folder=openButton(step===10?'작품 폴더 열기':'저장 폴더 열기',null);
   folder.className='result-file-link result-folder-link';
   section.append(folder);
  }
@@ -645,7 +654,7 @@ function renderStageResult(step,result,target){
    continue;
   }
   const companion=companionFor.get(file.path);
-  const primaryFile=step===13&&companion?plainFiles.get(companion.toLowerCase()):file;
+  const primaryFile=step===14&&companion?plainFiles.get(companion.toLowerCase()):file;
   const button=openButton(primaryFile.label,primaryFile.path);
   button.className='result-file-link';
   button.title='파일 탐색기에서 '+primaryFile.label+' 선택';
@@ -716,7 +725,7 @@ async function toggleStageResult(step,id){
   return;
  }
  openStageResult={step,id};
- stageResultTitle.textContent=step===12?'멘트 초안':`${step}단계 작업 결과`;
+ stageResultTitle.textContent=step===13?'멘트 초안':`${step}단계 작업 결과`;
  stageResultContent.replaceChildren();
  if(step===1)renderSelectedTopic(stageResultContent);
  paint();
@@ -836,7 +845,7 @@ topicNext.addEventListener('click',()=>{
 
 async function refresh(){if(fetching)return;fetching=true;try{const r=await fetch('/api/snapshot'+query,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();const snapshot=await r.json();if(snapshot.session!==session||!snapshot.steps||typeof snapshot.steps!=='object')throw Error();container.classList.remove('connection-lost');const next=JSON.stringify(snapshot);if(next!==signature){signature=next;statuses=snapshot.steps;imageReview=snapshot.imageReview??{};const current=snapshot.current||{};projectClosed=current.projectStatus==='closed';activeProjectPath=current.projectPath;dashboardWork=current;dashboardResultSteps=snapshot.resultSteps??[];dashboardRunner=snapshot.runner??{available:false,busy:false,runs:{}};dashboardSynopsisRevision=snapshot.synopsisRevision??null;dashboardStageResetOnly=snapshot.stageResetOnly===true;showTopicChoice(current);updateTopicButton();
 chatGuide.textContent=current.step===2&&current.status==='ready'?'채팅에 “2”를 보내면 시놉시스를 시작합니다.':current.topic?'채팅에 “7”처럼 진행할 단계 번호만 보내세요.':'채팅에 “1”을 보내면 주제와 길이를 고를 수 있어요.';
-updateCleanup(current);updateProjectClose(current);steps=expandedSteps;if(current.workflowOrderVersion!==3){const old={...statuses};if(current.workflowOrderVersion===2){statuses={...old,13:old[12]};}else{statuses={...old,10:old[12],11:old[10],13:old[11]};}delete statuses[12];}showChannelName(snapshot.channelName||'');document.querySelector('.project-info h2').textContent=current.topic||'작품 선택 전';document.querySelector('.project-info p').textContent=current.topic?[(current.duration||'길이 미정'),'고전풍 창작'].join(' · '):'현황표에서 주제와 영상 길이를 골라주세요.';paint()}resetButton.disabled=!session||resetBusy||dashboardRunner.busy;document.getElementById('connection').textContent='현황 연결됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch{container.classList.add('connection-lost');document.getElementById('connection').textContent='현황 연결 끊김 · 표시된 상태는 최신이 아닐 수 있습니다.'}finally{fetching=false}}
+updateProjectClose(current);steps=expandedSteps;showChannelName(snapshot.channelName||'');document.querySelector('.project-info h2').textContent=current.topic||'작품 선택 전';document.querySelector('.project-info p').textContent=current.topic?[(current.duration||'길이 미정'),'고전풍 창작'].join(' · '):'현황표에서 주제와 영상 길이를 골라주세요.';paint()}resetButton.disabled=!session||resetBusy||dashboardRunner.busy;document.getElementById('connection').textContent='현황 연결됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch{container.classList.add('connection-lost');document.getElementById('connection').textContent='현황 연결 끊김 · 표시된 상태는 최신이 아닐 수 있습니다.'}finally{fetching=false}}
 let checkingImages=false;
 async function refreshImageReview(){
  if(!session||!dashboardWork.projectPath||document.hidden||checkingImages)return;
@@ -878,17 +887,9 @@ channelForm.addEventListener('submit',async event=>{
  }catch(error){channelStatus.textContent=error.message;}
  finally{button.disabled=false;}
 });
-const cleanupOpen=document.getElementById('cleanup-open');
 const cleanupDialog=document.getElementById('cleanup-dialog');
 const cleanupConfirm=document.getElementById('cleanup-confirm');
 let cleanupToken=null,cleanupBusy=false,cleanupController=null;
-function paintCleanupLabel(completed){
- cleanupOpen.textContent=completed?'폴더정리 완료':'최종 폴더 정리·프로젝트 마무리';
-}
-function updateCleanup(current){
- paintCleanupLabel(Boolean(current.folderCleanup?.at));
- cleanupOpen.disabled=!session||!current.projectPath||cleanupBusy||projectCloseBusy||stageCompleteBusy!==null||dashboardRunner.busy;
-}
 async function cleanupRequest(action,input={},signal){
  const response=await fetch('/api/cleanup/'+action+query,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal});
  const result=await response.json();if(!response.ok)throw Error(result.error||'정리 요청에 실패했습니다.');return result;
@@ -899,11 +900,11 @@ function planSection(title,items){
  else{const list=document.createElement('ul');for(const text of items){const li=document.createElement('li');li.textContent=text;list.append(li);}section.append(list);}
  document.getElementById('cleanup-plan').append(section);
 }
-cleanupOpen.addEventListener('click',async()=>{
+async function openCleanup(mode){
  cleanupToken=null;cleanupConfirm.disabled=true;cleanupConfirm.textContent='정리 실행';document.getElementById('cleanup-error').textContent='';document.getElementById('cleanup-plan').replaceChildren();document.getElementById('cleanup-project').textContent='현재 작품의 파일과 참조를 확인하고 있습니다…';document.getElementById('cleanup-note').textContent='';document.getElementById('cleanup-pending').textContent='';cleanupDialog.showModal();
  cleanupController=new AbortController();
  try{
-  const result=await cleanupRequest('preview',{},cleanupController.signal);if(!cleanupDialog.open)return;
+  const result=await cleanupRequest('preview',{mode},cleanupController.signal);if(!cleanupDialog.open)return;
   cleanupToken=result.token;document.getElementById('cleanup-project').textContent=result.projectPath;document.getElementById('cleanup-note').textContent=result.note;
   const where=m=>m.from+' → '+m.to;
   const moves=result.moves.filter(m=>!m.unused),copies=result.copies.filter(m=>!m.unused);
@@ -911,23 +912,22 @@ cleanupOpen.addEventListener('click',async()=>{
   planSection(`이동 · ${moves.length}개`,moves.map(where));
   planSection(`원본을 유지하고 사본 보관 · ${copies.length}개`,copies.map(where));
   planSection(`사용하지않은 파일 · ${unused.length}개`,unused);
-  planSection(`루트에 유지 · ${result.preserved.length}개`,result.preserved.map(p=>p.path+' — '+p.reason));
-  document.getElementById('cleanup-pending').textContent=`연결 경로를 갱신할 문서 ${result.referenceUpdates}개. `+(result.canFinish?'모든 단계가 완료되어 정리 후 프로젝트를 마무리합니다.':`미완료 단계 ${result.pending.join(', ')}번은 그대로 유지합니다. 지금 정리해도 나중에 다시 이어갈 수 있습니다.`);
+  planSection(`현재 위치에 유지 · ${result.preserved.length}개`,result.preserved.map(p=>p.path+' — '+p.reason));
+  document.getElementById('cleanup-pending').textContent=`연결 경로를 갱신할 문서 ${result.referenceUpdates}개. `+(result.mode==='precapcut'?'정리가 끝나면 11단계 CapCut 등록으로 이어갑니다.':result.canFinish?'모든 단계가 완료되어 정리 후 프로젝트를 마무리합니다.':`미완료 단계 ${result.pending.join(', ')}번은 그대로 유지합니다. 지금 정리해도 나중에 다시 이어갈 수 있습니다.`);
   cleanupConfirm.textContent=result.canFinish?'정리하고 프로젝트 마무리':'정리 실행';cleanupConfirm.disabled=false;
  }catch(error){if(error.name!=='AbortError')document.getElementById('cleanup-error').textContent=error.message;}
-});
+}
 function closeCleanup(){if(cleanupBusy)return;cleanupController?.abort();cleanupDialog.close();cleanupToken=null;}
 for(const id of ['cleanup-close','cleanup-cancel'])document.getElementById(id).addEventListener('click',closeCleanup);
 cleanupDialog.addEventListener('cancel',event=>{if(cleanupBusy)event.preventDefault();else{cleanupController?.abort();cleanupToken=null;}});
 cleanupConfirm.addEventListener('click',async()=>{
  if(!cleanupToken||cleanupBusy)return;
- cleanupBusy=true;cleanupConfirm.disabled=true;cleanupOpen.disabled=true;cleanupConfirm.textContent='정리 중…';document.getElementById('cleanup-error').textContent='';
+ cleanupBusy=true;cleanupConfirm.disabled=true;cleanupConfirm.textContent='정리 중…';document.getElementById('cleanup-error').textContent='';
  for(const id of ['cleanup-close','cleanup-cancel'])document.getElementById(id).disabled=true;
  try{
   const result=await cleanupRequest('execute',{token:cleanupToken});cleanupToken=null;
-  paintCleanupLabel(true);
   document.getElementById('cleanup-plan').replaceChildren();planSection(result.message,[`이동 ${result.moved}개 · 사본 ${result.copied}개 · 미사용 보관 ${result.unused}개 · 외부에서 모은 파일 ${result.external}개`,`문서 경로 갱신 ${result.referenceUpdates}개`,`정리 안내: ${result.reportPath}`]);
-  document.getElementById('cleanup-pending').textContent=result.finished?'최종 폴더 정리가 끝났습니다.':`미완료 단계 ${result.pending.join(', ')}번은 제작 상태를 유지했습니다.`;
+  document.getElementById('cleanup-pending').textContent=result.mode==='precapcut'?'11단계 CapCut 등록을 진행할 수 있습니다.':result.finished?'최종 폴더 정리가 끝났습니다.':`미완료 단계 ${result.pending.join(', ')}번은 제작 상태를 유지했습니다.`;
   cleanupConfirm.textContent='정리 완료';signature='';
  }catch(error){cleanupToken=null;document.getElementById('cleanup-error').textContent=error.message+' 창을 닫고 정리 대상을 다시 확인해 주세요.';cleanupConfirm.textContent='다시 확인 필요';}
  finally{cleanupBusy=false;for(const id of ['cleanup-close','cleanup-cancel'])document.getElementById(id).disabled=false;await refresh();}
@@ -942,7 +942,7 @@ function updateProjectClose(current){
 }
 projectCloseButton.addEventListener('click',async()=>{
  if(!activeProjectPath||projectClosed||projectCloseBusy||cleanupBusy)return;
- projectCloseBusy=true;projectCloseButton.disabled=true;cleanupOpen.disabled=true;projectCloseButton.textContent='종료 중…';document.getElementById('project-close-error').textContent='';
+ projectCloseBusy=true;projectCloseButton.disabled=true;projectCloseButton.textContent='종료 중…';document.getElementById('project-close-error').textContent='';
  try{
   const response=await fetch('/api/project/close'+query,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedProjectPath:activeProjectPath})});
   const result=await response.json();if(!response.ok)throw Error(result.error||'프로젝트 종료를 저장하지 못했습니다.');

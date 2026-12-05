@@ -162,7 +162,8 @@ function resultSection(title, body) {
 export function prepareResultTxt({sessionDir, step, current, entry, result}) {
  const {project, files, text} = result;
  const root = fs.realpathSync(project ?? sessionDir);
- const directoryName = project ? path.join('제작관리', '단계별결과') : '결과TXT';
+ const baseDirectory = project ? path.join('제작관리', '단계별결과') : '결과TXT';
+ const directoryName = current?.workflowOrderVersion>=4&&step>=10 ? path.join(baseDirectory,'14단계흐름') : baseDirectory;
  const directory = ensureDirectory(root, directoryName);
 
  const documents = [];

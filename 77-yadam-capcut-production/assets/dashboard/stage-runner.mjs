@@ -6,10 +6,34 @@ import {createCodexWorker} from './codex-worker.mjs';
 const stageNames=[
  '주제·영상 길이 선택','시놉시스','대본 작성·검수','더빙용 원고 확정','스타일·캐릭터·참조 에셋',
  '이미지프롬프트생성','파일 검증·스토리 매칭','이미지 연결표','본편 렌더링·검수',
- 'CapCut으로 보내기','인트로 제작','고정화자 영상제작','썸네일·업로드 준비'
+ '폴더 정리','CapCut으로 보내기','인트로 제작','고정화자 영상제작','썸네일·업로드 준비'
 ];
 
 const activityTimeoutMs=5*60*1000;
+const localTopicPremises=[
+ ['하룻밤에 우물 물이 사라진 마을','송사담','추리담','긴장감','통쾌함','물지게꾼 만복은 가뭄에 마을 공동 우물이 텅 비자, 마지막으로 물을 길었다는 이유로 갇힐 처지에 놓입니다. 만복은 자기 집 물독부터 마당에 내놓고 물을 나르던 길을 역으로 걸어, 우물이 비기 전날 새로 파인 도랑을 찾습니다.'],
+ ['혼례날 세 번 돌아온 기러기','가정담','지혜담','애틋함','긴장감','혼례에 바칠 나무 기러기를 깎는 월례는 서로 모르는 두 집에서 똑같은 신랑의 이름을 듣습니다. 먼저 치를 혼례 앞에서 망신을 살 각오로 기러기의 주인을 직접 불러, 두 집안이 같은 날 서두르는 이유를 캐묻습니다.'],
+ ['벼슬아치의 웃음을 판 이야기꾼','해학담','풍자담','익살','통쾌함','장터 이야기꾼 복동은 자기가 웃긴 양반에게 품삯 대신 관아 뜰에 들어올 수 있는 패를 받습니다. 억울한 이웃의 청원이 번번이 묵살되자, 복동은 패를 장터에 내다 팔겠다고 외쳐 고을 수령이 직접 사람들 앞에 나오게 만듭니다.'],
+ ['새벽 첫 종을 치지 않은 절','기이담','추리담','서늘함','긴장감','산사에 땔감을 대는 연실은 스님들이 떠난 절에서 날마다 종소리가 난다는 말을 듣습니다. 사람들은 돌아오지 않는 동생이 종을 친다고 수군대지만, 연실은 새벽에 직접 종루에 올라 마지막으로 울린 소리가 골짜기 어디로 번지는지 살핍니다.'],
+ ['찢어진 부채에 빚을 갚은 장사꾼','보은담','지혜담','따뜻함','애틋함','장돌뱅이 기철은 굶주리던 시절 밥을 먹여 준 노파를 찾다가, 그녀의 손자가 빚 때문에 장터 자리를 잃게 된 것을 알게 됩니다. 기철은 자기 돈으로 빚을 덮는 대신 노파가 기워 준 부채를 꺼내 장터를 돌며, 한때 그 밥을 얻어먹었던 사람들을 모읍니다.'],
+ ['국밥 한 그릇에 길을 내준 주모','의협담','가정담','긴장감','따뜻함','주모 연옥은 어디로 가는지 묻지 말아 달라는 아이를 하룻밤 재워 줍니다. 이튿날 아이를 찾는 두 집의 말이 서로 엇갈리자, 연옥은 장터 국밥 장사를 접고 아이가 기억하는 장날 종소리를 따라 함께 길을 나섭니다.'],
+ ['장날마다 맨 끝에 앉는 훈장','해학담','지혜담','익살','여운','한때 글깨나 가르쳤던 훈장 상필은 장터 맨 끝에 앉아 손님이 가져온 글을 거꾸로 읽는다는 소문을 듣습니다. 억울하게 봉변당한 아이의 사연을 알게 된 뒤에는 장날에 자기 이름이 적힌 가장 부끄러운 문서부터 공개합니다.'],
+ ['비단 베개 속에 남은 실 한 가닥','송사담','가정담','긴장감','애틋함','수놓는 손이 야무진 보옥은 관아에 바칠 베개가 바뀌었다는 이유로 친정어머니까지 의심받자, 베개의 겉실을 한 땀씩 뜯어 냅니다. 딱 한 가닥이 자기 동네에서 쓰는 실과 다르다는 걸 알아낸 보옥은, 증거가 사라지기 전에 그 실을 팔았던 베 장수를 공개된 자리로 불러냅니다.'],
+ ['눈 오는 날 서낭나무에 걸린 열쇠','기이담','보은담','서늘함','따뜻함','나무꾼 봉이는 수년째 닫혀 있던 공동 창고의 열쇠가 눈 덮인 서낭나무에 걸린 것을 봅니다. 마을 사람들이 누가 쌀을 먼저 가져갈지 다투자, 봉이는 창고 문을 열기 전에 겨울마다 사라진 곡식 자루를 누가 어디로 날랐는지 직접 확인하러 갑니다.'],
+ ['콩 한 줌을 자로 잰 아이','지혜담','해학담','익살','통쾌함','되질이 빠르기로 유명한 장사치 밑에서 일하는 아이 소담은 같은 돈을 내도 손님마다 곡식의 양이 다르다는 걸 눈치챕니다. 사기라고 소리치는 대신 사람들이 보는 앞에서 빈 됫박 둘에 같은 콩을 한 알씩 옮겨 담으며 주인에게 한 가지 내기를 겁니다.'],
+ ['새 신 한 짝을 남기고 떠난 사공','애정담','추리담','애틋함','긴장감','나루터에서 짚신을 삼는 명희는 함께 떠나기로 했던 사공이 신 한 짝만 두고 자취를 감추자, 그가 자기 약속을 저버렸다고 여깁니다. 길손이 신고 온 반대쪽 짚신에서 자기가 넣은 매듭을 알아본 명희는 나루 삯을 모아 둔 돈을 털어 마지막 배를 직접 띄웁니다.'],
+ ['담장 너머로만 가지를 뻗은 감나무','가정담','지혜담','따뜻함','여운','한집에 살면서도 말 한마디 섞지 않던 두 형제는 선산 아래 감나무의 가지가 아우 집으로만 뻗자 끝내 담을 더 높이려 합니다. 두 집 사이를 오가며 자란 조카 단비는 익은 감을 누구에게도 떼어 주지 않고, 장터로 가져가기 전 먼저 아랫마을 사람들을 담장 앞으로 부릅니다.'],
+];
+
+export function localTopicBatch(selection){
+ const seen=new Set([...(selection.seenTitles??[]),...(selection.candidates??[]).map(item=>item.title)]
+  .map(title=>title.normalize('NFC').trim().toLowerCase()));
+ const premises=localTopicPremises.filter(([title])=>!seen.has(title.normalize('NFC')));
+ if(premises.length<3)return null;
+ return premises.slice(0,3).map(([title,genre,subgenre,mood,submood,summary])=>({
+  title,genre:[genre,subgenre],mood:[mood,submood],summary,origin:'고전풍 창작'
+ }));
+}
 
 function read(file){
  try{return JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));}
@@ -104,7 +128,9 @@ export function createStageRunner({stateBase,workspaceRoot,skillRoot,cli,onResul
   if(current.dashboardSession!==session||expectedProjectPath!==projectPath||(input.resetAt??null)!==(current.resetAt??null)){
    throw Error('현재 작품이 바뀌었습니다. 현황표를 새로고침해 주세요.');
   }
-  if(!Number.isInteger(step)||!stageNames[step-1])throw Error('1~13단계 중 하나를 선택해 주세요.');
+  if(!Number.isInteger(step)||!stageNames[step-1])throw Error('1~14단계 중 하나를 선택해 주세요.');
+  if(step===10)throw Error('10단계 카드의 폴더 정리 버튼을 눌러 주세요.');
+  if(step===11&&steps[10]?.state!=='completed'&&steps[11]?.state!=='completed')throw Error('10단계 폴더 정리를 먼저 완료해 주세요.');
   if(note!==undefined&&(typeof note!=='string'||note.length>1000))throw Error('추가 내용은 1,000자까지 입력할 수 있습니다.');
   ensureIdle(session);
   if(!available)throw Error('이 PC의 Codex 실행기에 연결할 수 없습니다.');
@@ -162,15 +188,17 @@ export function createStageRunner({stateBase,workspaceRoot,skillRoot,cli,onResul
     const latest=read(sessionFiles.current);
     const saved=read(sessionFiles.runs);
     if((latest.resetAt??null)!==generation||saved.generation!==generation||saved.steps?.[step]?.id!==id)return;
-    if(moreTopics&&!error){
+    const fallback=moreTopics&&error?.code==='CODEX_NETWORK_UNAVAILABLE'&&localTopicBatch(latest.topicSelection??{});
+    if(moreTopics&&(!error||fallback)){
      try{
       const selection=latest.topicSelection;
       if(latest.dashboardSession!==session||latest.projectPath||latest.topic||latest.step!==1||latest.status!=='awaiting_input'||
          !selection||selection.submittedAt||(selection.batchNumber??0)!==topicBatch)throw Error('현재 주제 후보가 바뀌었습니다.');
-      const batch=JSON.parse(finalText.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));
+      const batch=fallback||JSON.parse(finalText.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));
       latest.topicSelection=appendTopicCandidates(selection,batch);
       save(sessionFiles.current,latest);
       finalText='주제 후보 3개를 더 추가했습니다.';
+      error=null;
      }catch(parseError){modelError=parseError instanceof SyntaxError?'새 후보를 읽지 못했습니다. 다시 시도해 주세요.':parseError.message;}
     }
     const workState=read(sessionFiles.steps)[step]?.state;

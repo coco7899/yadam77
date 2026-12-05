@@ -14,7 +14,7 @@ button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:12px 17px;
 .channel-form input{font:inherit;min-width:0;padding:9px 11px;border:1px solid #d8beab;border-radius:7px;background:white;color:#29231e}
 .channel-form input{flex:1 1 160px}
 
-.cleanup-action{grid-column:-2 / -1;align-self:end;display:flex;justify-content:center;align-items:center;min-height:60px;margin-bottom:8px}.cleanup-action>button{max-width:100%;text-wrap:balance}
+
 
 .review-required{background:#fff5df;border-color:#e8bc70}.review-required .top,.review-required .state{color:#805215}.review-required .mark{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#f8dfa9;color:#805215;font-weight:700}.review-required .state{line-height:1.5}
 
