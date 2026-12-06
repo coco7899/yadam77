@@ -25,9 +25,14 @@ $codexRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USER
 $skillsDir = Join-Path $codexRoot 'skills'
 New-Item -ItemType Directory -Path $skillsDir -Force | Out-Null
 Copy-Item -LiteralPath '.\77-yadam-capcut-production' -Destination $skillsDir -Recurse -Force
+if (!(Test-Path -LiteralPath (Join-Path $skillsDir 'yadam-script-review/SKILL.md'))) {
+    Copy-Item -LiteralPath '.\yadam-script-review' -Destination $skillsDir -Recurse -Force
+}
 ```
 
 Codex를 다시 열고 **`$77-yadam-capcut-production`**을 선택하세요. 작업 중인 채팅에서 **77**을 입력하면 같은 현황표를 다시 엽니다. 현황표는 최초 실행 시 작업 루트의 `야담제작소웹`에 준비되며, 처음 열면 사용 권한 안내가 표시됩니다. 기본 작업 루트는 D 드라이브의 `D:\1CODEX` 또는 사용자 폴더의 `CodexProjects`입니다. 별도의 경로를 쓰려면 Codex 시작 전에 사용자 환경 변수 `YADAM_WORKSPACE_ROOT`를 설정하세요.
+
+3단계 독립 검수에는 함께 제공하는 `yadam-script-review`를 사용합니다. 이미 설치된 검수 스킬은 그대로 사용합니다. 첫 대본에는 장별 이야기 전개와 17개 항목 평가표가 함께 나오며, 이후 최종 승인 전까지는 수정할 때마다 최신 평가표가 나옵니다. 이야기 전개는 요청하면 다시 볼 수 있습니다.
 
 기존 설치를 갱신할 때는 저장소에서 `git pull`을 실행한 뒤 위의 스킬 복사 명령을 다시 실행하세요. 이전 현황표 서버가 실행 중이면 종료한 뒤 Codex에서 **77**로 열면 현황표 프로그램이 갱신됩니다. 기존 채팅을 열면 이전 12단계 썸네일·업로드 기록은 13단계로 옮겨지고 새 12단계 고정화자는 미완료로 표시됩니다.
 
