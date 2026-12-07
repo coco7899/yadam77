@@ -520,7 +520,7 @@ function renderStageResult(step,result,target){
   button.type='button';
   button.className='quiet result-txt-button';
   button.textContent=label;
-  button.setAttribute('aria-label',`${documentInfo.name} TXT 열고 이 채팅에 표시`);
+  button.setAttribute('aria-label',`${documentInfo.name} TXT 열기`);
   button.title='TXT 원문 열기 · 다시 누르면 닫기';
   button.setAttribute('aria-controls',preview.id);
   button.setAttribute('aria-expanded','false');
@@ -537,7 +537,7 @@ function renderStageResult(step,result,target){
    button.setAttribute('aria-expanded','true');
    const status=document.createElement('p');
    status.setAttribute('role','status');
-   status.textContent='TXT를 열고 채팅에 표시를 요청하는 중입니다.';
+   status.textContent='TXT를 여는 중입니다.';
    preview.replaceChildren(status);
    preview.hidden=false;
    try{
@@ -556,9 +556,7 @@ function renderStageResult(step,result,target){
     appendResultText(body,previewText,dashboardWork.topic);
     body.tabIndex=0;
     body.setAttribute('aria-label',documentInfo.name+' 원문');
-    status.textContent=documentResult.queued
-     ?documentResult.resumed?'이 채팅에 원문 표시를 요청했습니다.':'채팅에 요청을 예약했습니다. 채팅이 다시 연결되면 처리됩니다.'
-     :'TXT 원문을 열었습니다.';
+    status.textContent='TXT 원문을 열었습니다.';
     const actions=document.createElement('div');
     actions.className='result-txt-actions';
     actions.append(resultCopyButton('본문 복사',previewText,status,preview,body));

@@ -7,7 +7,7 @@ import {createCleanup} from './cleanup.mjs';
 import {migrateSession,workflowVersion} from './workflow.mjs';
 import {createSceneImageReview} from './scene-image-review.mjs';
 import {appendTopicCandidates,createStageRunner,localTopicBatch} from './stage-runner.mjs';
-import {introVideoPrompts, prepareResultTxt, presenterDraft, queueResultTxt, readText, resultTxtPrompt, topicResult} from './result-text.mjs';
+import {introVideoPrompts, prepareResultTxt, presenterDraft, readText, topicResult} from './result-text.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.PORT||8790);
 const base=path.join(root,'state');fs.mkdirSync(base,{recursive:true});
@@ -28,7 +28,6 @@ const runner=createStageRunner({
  cli,onResult(session,step){prepareStageResult(session,path.join(base,'sessions',session),step);}
 });
 const profilePath=path.join(base,'channel-profile.json');
-const sendingTxt=new Set();
 const resultFields={
  2:['synopsisFile','synopsisPath'],
  3:['scriptPath'],
@@ -324,19 +323,7 @@ http.createServer(async(req,res)=>{
     if(current.dashboardSession!==session||(current.projectPath??null)!==expectedProjectPath||(current.resetAt??null)!==resetAt)throw Error('현재 작품의 결과를 다시 열어 주세요.');
     const document=prepareStageResult(session,stateDir,step)?.documents.find(file=>file.id===id);
     if(!document)throw Error('선택한 TXT를 찾을 수 없습니다.');
-    const text=readText(document.path);
-    const prompt=resultTxtPrompt(document);
-    const preview={text,prompt};
-    if(sendingTxt.has(session))return reply(res,200,{...preview,queued:false,notice:'앞서 누른 TXT를 채팅에 보내고 있습니다.'});
-    sendingTxt.add(session);
-    try {
-     const resumed=await queueResultTxt(cli,workspaceRoot,session,prompt);
-     if(resumed===null)return reply(res,200,{...preview,queued:false,notice:'이 채팅에서 보려면 아래의 요청을 복사해 채팅에 붙여 넣고 보내세요.'});
-     return reply(res,200,{...preview,queued:true,resumed});
-    }catch(error){
-     console.warn('Could not queue dashboard TXT:',error.code??error.message);
-     return reply(res,200,{...preview,queued:false,notice:'채팅으로 바로 보내지 못했습니다. 아래의 요청을 복사해 채팅에 붙여 넣고 보내세요.'});
-    }finally{sendingTxt.delete(session);}
+    return reply(res,200,{text:readText(document.path)});
    }
    if(route==='/api/steps/result/open'){
     const current=read(path.join(stateDir,'current-work.json'));

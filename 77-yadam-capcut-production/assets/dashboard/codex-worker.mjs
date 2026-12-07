@@ -104,7 +104,7 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
   });
   return connection;
 
-  async function run({prompt,readOnly,onActivity}) {
+  async function run({prompt,readOnly,effort,onActivity}) {
    await connection.ready;
    const {thread}=await request('thread/start',{
     cwd:workspaceRoot,approvalPolicy:'never',sandbox:readOnly?'read-only':'workspace-write',ephemeral:true
@@ -114,7 +114,9 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
     return await new Promise((resolve,reject)=>{
      const job={resolve,reject,onActivity,text:'',turnId:null,networkWaits:0};
      threads.set(threadId,job);
-     void request('turn/start',{threadId,input:[{type:'text',text:prompt,text_elements:[]}]})
+     void request('turn/start',{
+      threadId,effort,serviceTierForTurn:'default',input:[{type:'text',text:prompt,text_elements:[]}]
+     })
       .then(({turn})=>{job.turnId=turn.id;})
       .catch(reject);
     });

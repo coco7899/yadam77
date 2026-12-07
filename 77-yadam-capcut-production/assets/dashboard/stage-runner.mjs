@@ -46,6 +46,22 @@ function save(file,data){
  finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
 }
 
+function instructionsForStage(skillRoot,step){
+ const guide=path.join(skillRoot,'references','production-guide.md');
+ const handoff=path.join(skillRoot,'references','stage-handoff.md');
+ const sections=fs.readFileSync(guide,'utf8').split(/(?=^## |^### )/m);
+ const heading=sections.findIndex(section=>section.startsWith(`## ${step}단계.`));
+ if(heading===-1)return `제작 지침에서 ${step}단계에 해당하는 절만 읽으세요. ${guide}`;
+ const end=sections.findIndex((section,index)=>index>heading&&section.startsWith('## '));
+ const supporting=sections.filter(section=>
+  ([2,3].includes(step)&&section.startsWith('### 독립 단편 설계 및 검수'))||
+  ([6,12].includes(step)&&section.startsWith('### 장면별 카메라 연출')));
+ const row=fs.readFileSync(handoff,'utf8').split(/\r?\n/).find(line=>line.startsWith(`| ${step}. `));
+ return [`아래는 제작 지침의 해당 절입니다. 추가로 필요한 링크는 ${guide} 기준으로 찾으세요.`,
+  row&&`단계 | 입력 자료 | 저장할 결과\n${row}`,...supporting,
+  ...sections.slice(heading,end===-1?undefined:end)].filter(Boolean).join('\n');
+}
+
 function isWithin(root,filename){
  const relative=path.relative(root,filename);
  return Boolean(relative&&relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative));
@@ -157,24 +173,25 @@ export function createStageRunner({stateBase,workspaceRoot,skillRoot,cli,onResul
   const generation=current.resetAt??null;
   const id=randomUUID();
   const run={id,phase:'running',startedAt:new Date().toISOString(),...(moreTopics?{moreTopics:true}:{})};
+  const instructions=instructionsForStage(skillRoot,step);
   const previous=storedRuns(session,current);
   save(sessionFiles.runs,{generation,steps:{...previous,[step]:run}});
   const prompt=moreTopics?[
    '77 야담 현황표 1단계의 후보 더 보기 요청입니다. 새 주제 후보 3개만 제안하세요.',
-   `제작 지침의 1단계만 참고하세요: ${path.join(skillRoot,'references','production-guide.md')}`,
+   instructions,
    `이미 제시한 제목은 제외하세요: ${JSON.stringify([...new Set([...(current.topicSelection.seenTitles??[]),...current.topicSelection.candidates.map(item=>item.title)])])}`,
    '파일을 변경하지 마세요. 최종 응답은 JSON 배열 하나만 반환하세요. 각 항목에는 title, summary(줄거리 2~3문장), genre(문자열 배열), mood(문자열 배열), origin(문자열)을 넣으세요. 원전을 확인하지 않았으면 origin은 고전풍 창작으로 쓰세요.'
   ].join('\n'):[
    `야담 현황표에서 사용자가 클릭한 작업은 ${step}단계 ‘${stageNames[step-1]}’입니다. 해당 단계만 실제로 수행하세요.`,
    '현황표의 공용 Codex 실행기에서 실행 중입니다. 현재 데스크톱 채팅에 메시지를 보내거나 답변을 기다리지 마세요. 프로젝트에 쓰고 최종 응답은 현황표에 그대로 표시합니다.',
-   `스킬 지침: ${path.join(skillRoot,'SKILL.md')}`,
-   `제작 지침: ${path.join(skillRoot,'references','production-guide.md')}`,
-   `현황표 지침: ${path.join(skillRoot,'references','dashboard-guide.md')}`,
+   instructions,
+   `위에 빠진 설정이 필요한 경우에만 관련 절을 확인하세요. ${path.join(skillRoot,'SKILL.md')}`,
    `사용 가능한 작업 루트: ${workspaceRoot}`,
    `현재 현황 파일: ${sessionFiles.current}`,
    `현재 단계 파일: ${sessionFiles.steps}`,
    `연결된 현황표 채팅 ID: ${session}. 현황표 스크립트에 채팅 ID가 필요하면 이 값을 명시적으로 전달하세요.`,
-   '스킬의 빠른 진행 원칙을 적용하세요. 현재 현황과 단계 파일, 요청한 단계에 필요한 지침과 작업 기록만 읽으세요. 이 세션의 현황, 단계와 연결된 작품 폴더 안의 산출물만 갱신하세요. current-work.json의 dashboardSession과 resetAt을 보존하세요. 다른 세션과 현황표 프로그램 파일은 변경하지 마세요. 제작 상태는 실제 작업과 일치하게 저장하세요.',
+   '현재 현황, 이 단계의 기록, 필요한 승인 자료만 읽으세요. 변경되지 않은 산출물과 검수 결과는 재사용하고, 일부 수정은 바뀐 구간과 연결부를 확인하세요. 개수·해시·시간·자막·파일 경로 대조는 로컬 도구로 처리하고 검증 요약만 읽으세요. 필수 검수와 사용자 승인은 지키세요.',
+   '작품은 ❤️야담작업 아래의 기존 폴더를 먼저 사용하세요. 연결된 작품과 이 세션의 상태만 갱신하고 dashboardSession과 resetAt을 보존하세요. 실제 결과 파일과 TXT를 단계의 resultFiles로 연결하세요. 현황표에는 진행 결과, 파일, 필요한 다음 입력만 짧게 써 주세요. 저장한 본문은 응답에 다시 출력하지 마세요.',
    step>=(current.restartFromStep??(current.dubbingRestartAt?4:Infinity))?'사용자가 현황표의 별로 이 작품의 일부 단계를 초기화했습니다. 유지된 앞 단계의 결과를 사용하세요. 승인 대본이 있다면 current-work.json의 approvedScript.path와 sha256을 비교하세요. 초기화한 단계의 이전 제작 파일은 해당 입력과 일치하는지 확인하고, 새로 만드는 파일은 이전 파일을 덮지 않도록 구별되는 위치에 저장하세요. 새 결과 경로를 현재 단계에 기록하세요. 2단계에서 시놉시스를 다시 만들면 최종 MD 경로를 steps.json의 2단계 synopsisPath에도 기록하세요.':'',
    '필요한 자료나 사용자의 결정이 빠졌으면 해당 단계만 awaiting_input으로 기록하고 최종 응답에 필요한 자료와 선택을 분명히 적으세요. 추측으로 승인하거나, 사용할 수 없는 도구로 만든 결과를 완료 처리하지 마세요. 이 실행에서 확인 가능한 진행을 먼저 하세요.',
    step===6?'승인 대본으로 장면 목록과 그림 프롬프트를 완성하세요. MP3와 SRT 제공 안내는 7단계에서 표시하며, 6단계 결과에는 넣지 마세요.':step===7?'현재 승인 대본의 MP3와 대응 SRT가 확인되면 바로 대조를 시작하세요. 누락 파일이 있다면 채팅 첨부 안내를 7단계에 기록하세요.':'',
@@ -213,7 +230,8 @@ export function createStageRunner({stateBase,workspaceRoot,skillRoot,cli,onResul
   const job={id,projectPath,lastActivityAt:Date.now()};
   active.set(session,job);
   void Promise.resolve().then(()=>worker.run({
-   prompt,readOnly:moreTopics,onActivity(){job.lastActivityAt=Date.now();}
+   prompt,readOnly:moreTopics,effort:[3,6,7,11,12].includes(step)?'medium':'low',
+   onActivity(){job.lastActivityAt=Date.now();}
   })).then(text=>finish(text),error=>finish('',error));
   return {id,phase:'running',step,...(moreTopics?{moreTopics:true}:{})};
  }
