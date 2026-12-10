@@ -61,7 +61,7 @@
 
 ### 1단계 주제와 영상 길이 선택
 
-- `1`로 새 작업을 시작하면 현재 채팅의 `current-work.json`에 `step: 1`, `status: "awaiting_input"`와 `topicSelection`을 저장하고 `steps.json`의 1단계를 입력 대기로 표시한다. `topicSelection.candidates`에는 번호, 제목, 장르, 분위기, 원전 표시와 줄거리(`number`, `title`, `genre`, `mood`, `origin`, `summary`)를 넣는다. `topicSelection.durationOptions`에는 제작 지침의 네 가지 길이를 넣는다. 확정된 값만 최상위 `topic` 또는 `duration`에 둔다.
+- `1`로 새 작업을 시작하면 현재 채팅의 `current-work.json`에 `step: 1`, `status: "awaiting_input"`와 `topicSelection`을 저장하고 `steps.json`의 1단계를 입력 대기로 표시한다. `topicSelection.candidates`에는 번호, 제목, 사자성어, 장르, 분위기, 원전 표시와 줄거리(`number`, `title`, `idiom`, `genre`, `mood`, `origin`, `summary`)를 넣는다. 선택란과 1단계 결과에는 `제목 (사자성어)`로 표시한다. `topicSelection.durationOptions`에는 제작 지침의 네 가지 길이를 넣는다. 확정된 값만 최상위 `topic` 또는 `duration`에 둔다.
 - 채팅 전용 현황표를 오른쪽 인앱에 연다. 화면이 기존 화면이면 같은 URL을 새로고침한다. 미정 항목의 라디오 버튼은 빈 상태로 시작하고, 전부 선택했을 때 `선택 저장`을 사용할 수 있다. 선택란은 현재 채팅에서만 표시한다.
 - 주제가 미정이면 첫 후보 3개만 생성한다. `후보 더 보기`를 누를 때마다 화면에 진행 중임을 알리고, `seenTitles`와 현재 목록의 제목을 제외한 새 후보 3개를 생성해 기존 목록에 이어 붙인다. 이전 버전에서 준비한 후보 묶음이 남아 있으면 그 묶음을 먼저 사용한다. 채팅에서 `다른 주제`를 요청해도 같은 방식으로 후보를 추가한다. 이전 제목을 `seenTitles`에 남기고 `batchNumber`는 1 늘린다. 기존 후보, 화면에서 선택한 영상 길이와 길이 항목을 유지한다.
 - 제출하면 현황표가 해당 채팅의 `topic`, `duration`, `topicSelection.submittedAt`을 저장하고 1단계를 완료로 표시한다. 2단계 카드를 보여주고 채팅에 `2`를 보내도록 안내한다. 시놉시스에는 저장된 주제와 길이를 적용하고, 현황표에 표시할 짧은 줄거리는 `synopsisSummary`에 기록한다.

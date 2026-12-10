@@ -50,7 +50,7 @@ export function topicResult(current) {
  const selection = current.topicSelection;
  const options = selection?.candidates ?? [];
  const describe = item => [
-  `${item.number}번. ${item.title}`,
+  `${item.number}번. ${item.title}${item.idiom? " ("+item.idiom+")":""}`,
   [item.genre, item.mood, item.origin].flat().filter(Boolean).join(' · '),
   item.summary,
   ...(item.storyOutline ?? [])

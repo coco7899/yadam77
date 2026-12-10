@@ -769,7 +769,8 @@ function showTopicChoice(current){
  if(!current.topic){
   for(const candidate of selection.candidates??[]){
    const details=[candidate.genre?.join('·'),candidate.mood?.join('·'),candidate.origin].filter(Boolean).join(' / ');
-   const option=topicRadio('candidate',candidate.number,`${candidate.number}번 · ${candidate.title}`,details,candidate.summary);
+   const title=candidate.idiom?`${candidate.title} (${candidate.idiom})`:candidate.title;
+   const option=topicRadio('candidate',candidate.number,`${candidate.number}번 · ${title}`,details,candidate.summary);
    const input=option.querySelector('input');
    input.dataset.title=candidate.title;
    input.checked=input.value===chosen?.value&&input.dataset.title===chosen?.dataset.title;
