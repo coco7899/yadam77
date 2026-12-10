@@ -99,7 +99,6 @@ export function createStageRunner({stateBase,workspaceRoot,skillRoot,cli,onResul
  };
  const available=Boolean(cli&&path.isAbsolute(cli)&&fs.existsSync(cli)&&skillRoot&&fs.existsSync(path.join(skillRoot,'SKILL.md')));
  const worker=available?createCodexWorker({cli,workspaceRoot,launch}):null;
- worker?.warm();
  const isBusy=session=>active.has(session);
  const ensureIdle=session=>{if(isBusy(session))throw Error('현재 작업이 끝난 뒤 다시 시도해 주세요.');};
  function ensureProjectIdle(projectPath){

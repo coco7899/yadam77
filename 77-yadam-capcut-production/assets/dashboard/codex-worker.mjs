@@ -2,11 +2,14 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 
 const requestTimeoutMs=45_000;
+const idleTimeoutMs=60_000;
 const connectionError='Codex 서비스에 연결하지 못했습니다. 연결이 복구되면 이 단계의 시작 버튼을 다시 눌러 주세요.';
 const networkUnavailable=()=>Object.assign(Error(connectionError),{code:'CODEX_NETWORK_UNAVAILABLE'});
 
 export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
  let worker;
+ let idleTimer;
+ let activeRuns=0;
 
  function start() {
   const env={...process.env,YADAM_WORKSPACE_ROOT:workspaceRoot};
@@ -20,7 +23,7 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
   const threads=new Map();
   let nextId=0;
   let closed=false;
-  const connection={pid:child.pid,ready:null,run};
+  const connection={pid:child.pid,ready:null,run,stop};
   worker=connection;
 
   function send(message) {
@@ -52,6 +55,11 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
    pending.clear();
    for(const job of threads.values())job.reject(error);
    threads.clear();
+  }
+
+  function stop(){
+   close();
+   child.kill();
   }
 
   createInterface({input:child.stdout}).on('line',line=>{
@@ -98,8 +106,7 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
   connection.ready=request('initialize',{
    clientInfo:{name:'yadam77_dashboard',title:'77 야담 현황표',version:'1.0.0'},capabilities:null
   }).then(()=>send({method:'initialized'})).catch(error=>{
-   close();
-   child.kill();
+   stop();
    throw error;
   });
   return connection;
@@ -127,6 +134,18 @@ export function createCodexWorker({cli,workspaceRoot,launch=spawn}) {
   }
  }
 
- const warm=()=>{void (worker??start()).ready.catch(error=>console.warn('Could not start dashboard Codex:',error.message));};
- return {warm,run:input=>(worker??start()).run(input),pid:()=>worker?.pid??null};
+ async function run(input){
+  clearTimeout(idleTimer);
+  activeRuns++;
+  try{
+   return await (worker??start()).run(input);
+  }finally{
+   activeRuns--;
+   if(!activeRuns&&worker){
+    idleTimer=setTimeout(()=>worker?.stop(),idleTimeoutMs);
+    idleTimer.unref();
+   }
+  }
+ }
+ return {run,pid:()=>worker?.pid??null};
 }

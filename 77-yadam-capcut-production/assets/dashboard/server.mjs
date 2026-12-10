@@ -266,7 +266,7 @@ function updateTopicChoice(session,stateDir,input,showNext){
   runner.ensureIdle(session);
   const [preparedBatch,...remaining]=selection.alternativeBatches??[];
   if(current.topic||!selection.candidates?.length)throw Error('아직 선택할 주제 후보가 없습니다.');
-  const nextBatch=preparedBatch??(!runner.snapshot(session,current).available?localTopicBatch(selection):null);
+  const nextBatch=preparedBatch??localTopicBatch(selection);
   if(!nextBatch?.length)return {run:runner.start(session,{step:1,expectedProjectPath:null,resetAt:current.resetAt??null},[],batchNumber)};
   current.topicSelection={...appendTopicCandidates(selection,nextBatch),alternativeBatches:remaining};
  }else{

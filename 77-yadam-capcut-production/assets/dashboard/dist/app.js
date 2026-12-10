@@ -308,7 +308,7 @@ function notifyStage(text){
 }
 
 function stageResultKey(step){
- if(step===10&&dashboardWork.projectPath)return JSON.stringify([dashboardWork.projectPath,step,dashboardWork.resetAt]);
+ if(step===10)return dashboardWork.projectPath&&statuses[10]?.state==='completed'?JSON.stringify([dashboardWork.projectPath,step,dashboardWork.resetAt]):null;
  if(step===1&&dashboardWork.topic)return JSON.stringify([dashboardWork.resetAt,step,dashboardWork.topic]);
  if(step===2&&dashboardSynopsisRevision)return JSON.stringify([dashboardWork.projectPath,step,dashboardSynopsisRevision]);
  const run=dashboardRunner.runs[step];
@@ -845,6 +845,8 @@ async function refresh(){if(fetching)return;fetching=true;try{const r=await fetc
 chatGuide.textContent=current.step===2&&current.status==='ready'?'채팅에 “2”를 보내면 시놉시스를 시작합니다.':current.topic?'채팅에 “7”처럼 진행할 단계 번호만 보내세요.':'채팅에 “1”을 보내면 주제와 길이를 고를 수 있어요.';
 updateProjectClose(current);steps=expandedSteps;showChannelName(snapshot.channelName||'');document.querySelector('.project-info h2').textContent=current.topic||'작품 선택 전';document.querySelector('.project-info p').textContent=current.topic?[(current.duration||'길이 미정'),'고전풍 창작'].join(' · '):'현황표에서 주제와 영상 길이를 골라주세요.';paint()}resetButton.disabled=!session||resetBusy||dashboardRunner.busy;document.getElementById('connection').textContent='현황 연결됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch{container.classList.add('connection-lost');document.getElementById('connection').textContent='현황 연결 끊김 · 표시된 상태는 최신이 아닐 수 있습니다.'}finally{fetching=false}}
 let checkingImages=false;
+let refreshTimer;
+let imageReviewTimer;
 async function refreshImageReview(){
  if(!session||!dashboardWork.projectPath||document.hidden||checkingImages)return;
  checkingImages=true;
@@ -855,12 +857,29 @@ async function refreshImageReview(){
  finally{checkingImages=false;}
 }
 paint();
-setTimeout(async()=>{await refresh();void refreshImageReview();},0);
-setInterval(()=>{if(!document.hidden)void refresh();},2500);
-setInterval(refreshImageReview,12000);
-document.addEventListener('visibilitychange',async()=>{
- if(!document.hidden){await refresh();void refreshImageReview();}
-});
+function scheduleRefresh(delay=0){
+ clearTimeout(refreshTimer);
+ if(document.hidden)return;
+ refreshTimer=setTimeout(async()=>{
+  await refresh();
+  const working=dashboardRunner.busy||dashboardWork.status==='running';
+  scheduleRefresh(working?2500:8000);
+ },delay);
+}
+function scheduleImageReview(delay=0){
+ clearTimeout(imageReviewTimer);
+ if(document.hidden)return;
+ imageReviewTimer=setTimeout(async()=>{
+  await refreshImageReview();
+  scheduleImageReview(30000);
+ },delay);
+}
+function refreshWhenVisible(){
+ scheduleRefresh();
+ scheduleImageReview(1000);
+}
+refreshWhenVisible();
+document.addEventListener('visibilitychange',refreshWhenVisible);
 
 const channelForm=document.getElementById('channel-form');
 const channelInput=document.getElementById('channel-name');
