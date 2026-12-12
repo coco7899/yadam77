@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {openResultInExplorer} from './result-explorer.mjs';
 import {createCleanup} from './cleanup.mjs';
 import {createFinalSources} from './final-capcut-sources.mjs';
+import {createFinishedScriptFlow,maxScriptBytes} from './finished-script.mjs';
 import {migrateSession,workflowVersion} from './workflow.mjs';
 import {createSceneImageReview} from './scene-image-review.mjs';
 import {appendTopicCandidates,createStageRunner,localTopicBatch} from './stage-runner.mjs';
@@ -30,6 +31,7 @@ const runner=createStageRunner({
  stateBase:base,workspaceRoot,skillRoot:process.env.YADAM_SKILL_ROOT,
  cli,onResult(session,step){prepareStageResult(session,path.join(base,'sessions',session),step);}
 });
+const finishedScript=createFinishedScriptFlow({stateBase:base,allowedRoot,runner});
 const profilePath=path.join(base,'channel-profile.json');
 const resultFields={
  2:['synopsisFile','synopsisPath'],
@@ -141,6 +143,7 @@ function stageResult(session,step,current,entry,text){
   const manifest=add(entry?.dubbingVerification??current.dubbingVerificationPath??(entry?.state==='completed'&&!wasReset(step,current)?'더빙원고/분할더빙원고/분할검증.json':null),'분할 검증');
   if(manifest){
    files.clear();
+   add(read(manifest).fullFile,'본문 전체 TXT');
    for(const item of read(manifest).files??[]){
     if(typeof item?.file!=='string'||item.file!==path.basename(item.file))continue;
     const label=item.file.replace(/^\d+_/,'').replace(/\.txt$/i,'').replace(/_/g,' ').replace('마무리나레이션','마무리 나레이션');
@@ -303,7 +306,7 @@ function updateTopicChoice(session,stateDir,input,showNext){
 http.createServer(async(req,res)=>{
  if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host))return reply(res,403,{error:'Local access only'});
  const url=new URL(req.url,`http://127.0.0.1:${port}`);const route=url.pathname;
- if(route==='/api/health')return reply(res,200,{service:'lala-yadam-dashboard',version:2,workflowOrderVersion:workflowVersion,finalCapCutSources:true,finalCapCutSourcesVersion:2,sceneImageReview:true,sceneImageReviewChoice:true,imageReviewBackground:true,usageNoticeVersion:1,projectReset:true,dubbingRestart:true,stageRestart:true,topicChoice:true,topicChoiceVersion:3,topicCandidatesOnDemand:true,synopsisReader:true,stageRunner:true,stageActivityVersion:1,sharedStageRunner:true,stageWorkerPid:runner.workerPid(),resultFileLinks:true,resultFileOpenVersion:3,resultTxtVersion:3,stageRunnerAvailable:runner.snapshot(null,{}).available,pid:process.pid,root});
+ if(route==='/api/health')return reply(res,200,{service:'lala-yadam-dashboard',version:2,workflowOrderVersion:workflowVersion,finalCapCutSources:true,finalCapCutSourcesVersion:2,finishedScriptVersion:1,sceneImageReview:true,sceneImageReviewChoice:true,imageReviewBackground:true,usageNoticeVersion:1,projectReset:true,dubbingRestart:true,stageRestart:true,topicChoice:true,topicChoiceVersion:3,topicCandidatesOnDemand:true,synopsisReader:true,stageRunner:true,stageActivityVersion:1,sharedStageRunner:true,stageWorkerPid:runner.workerPid(),resultFileLinks:true,resultFileOpenVersion:3,resultTxtVersion:3,stageRunnerAvailable:runner.snapshot(null,{}).available,pid:process.pid,root});
  const session=url.searchParams.get('session');
  if(session!==null&&!/^[a-zA-Z0-9_-]{1,96}$/.test(session))return reply(res,400,{error:'Invalid session'});
  const stateDir=session?path.join(base,'sessions',session):base;
@@ -313,13 +316,23 @@ http.createServer(async(req,res)=>{
  const topicChoiceRoute=route==='/api/topic-choice'||route==='/api/topic-choice/next';
  const resultTxtRoute=route==='/api/steps/result/txt';
  const restartRoute=route==='/api/steps/restart'||route==='/api/steps/restart-dubbing';
- if(route==='/api/channel'||route==='/api/cleanup/preview'||route==='/api/cleanup/execute'||route==='/api/project/close'||route==='/api/project/reset'||route==='/api/steps/complete'||route==='/api/steps/run'||route==='/api/steps/result/open'||resultTxtRoute||restartRoute||route==='/api/image-review/decision'||topicChoiceRoute){
+ if(route==='/api/script/finished'||route==='/api/channel'||route==='/api/cleanup/preview'||route==='/api/cleanup/execute'||route==='/api/project/close'||route==='/api/project/reset'||route==='/api/steps/complete'||route==='/api/steps/run'||route==='/api/steps/result/open'||resultTxtRoute||restartRoute||route==='/api/image-review/decision'||topicChoiceRoute){
   if(req.method!=='POST')return reply(res,405,{error:'POST only'});
   if(req.headers.origin!==`http://${req.headers.host}`||!req.headers['content-type']?.startsWith('application/json'))return reply(res,403,{error:'현황표에서 직접 실행해 주세요.'});
   try{
-   let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)throw Error('요청이 너무 큽니다.');}
+   const maxBody=route==='/api/script/finished'?6*maxScriptBytes+4096:4096;
+   const chunks=[];let length=0;
+   for await(const chunk of req){
+    length+=chunk.length;
+    if(length>maxBody)throw Error('요청이 너무 큽니다.');
+    chunks.push(chunk);
+   }
+   const body=Buffer.concat(chunks,length).toString('utf8');
    const input=JSON.parse(body||'{}');
    if(session&&pendingActions.has(session)&&route!=='/api/channel')throw Error('앞서 누른 작업을 처리 중입니다.');
+   if(route==='/api/script/finished')return reply(res,202,await stateAction(session,()=>finishedScript.start(session,input)));
+   if(finishedScript.busy(session)&&route!=='/api/channel'&&!resultTxtRoute&&route!=='/api/steps/result/open')
+    throw Error('완성 대본을 처리 중입니다. 진행 중인 단계가 끝난 뒤 다시 눌러 주세요.');
    if(resultTxtRoute){
     const {step,id,expectedProjectPath,resetAt}=input;
     if(!session||!Number.isInteger(step)||step<1||step>15||typeof id!=='string')throw Error('확인할 TXT 결과를 선택해 주세요.');
@@ -417,7 +430,7 @@ http.createServer(async(req,res)=>{
     if(!entry?.resultFiles?.length)return false;
     try{return stageResult(session,step,current,steps[step],null).files.length>0;}catch{return false;}
    });
-   return reply(res,200,{session,steps,current,imageReview,synopsisRevision,resultSteps,stageResetOnly:true,runner:runner.snapshot(session,current),channelName:read(profilePath).channelName||''});
+   return reply(res,200,{session,steps,current,imageReview,synopsisRevision,resultSteps,stageResetOnly:true,runner:{...runner.snapshot(session,current),busy:runner.isBusy(session)||finishedScript.busy(session)},channelName:read(profilePath).channelName||''});
   }
   if(route==='/api/image-review/status'){
    if(!session)return reply(res,400,{error:'현재 채팅을 확인해 주세요.'});

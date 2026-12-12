@@ -6,7 +6,23 @@
 <button type="button" id="image-review-restart">8·9·11단계 다시 진행</button>
 <button type="button" id="image-review-keep" class="quiet">기존 결과 유지</button>
 </div><p id="image-review-error" role="alert" hidden></p>
-</section><div class="section-heading"><h2>제작 단계</h2><span>단계 실행은 이 채팅에서 요청하세요.</span></div><main id="steps" aria-label="야담 제작 단계별 현황"></main><footer><span id="connection" role="status">현황에 연결하는 중…</span><span><span id="chat-guide">채팅에서 제작을 이어가세요.</span></span></footer><section class="project-finish" aria-label="프로젝트 종료"><button id="project-close" type="button" disabled>이 프로젝트 종료</button><p class="finish-help">외부 캡컷에서 작업을 마쳤다면 종료할 수 있습니다. 종료 후에도 이 채팅에서 언제든 추가 작업을 요청하세요.</p><p id="project-close-error" role="alert"></p><div id="project-closed-message" role="status" hidden>100만유튜버 화이팅!! 새채팅에서 프로젝트를 시작해주세요</div></section></div><dialog id="cleanup-dialog" aria-labelledby="cleanup-dialog-title"><div class="dialog-heading"><div><span class="label">정리 전 확인</span><h2 id="cleanup-dialog-title">현재 작품 폴더 정리</h2></div><button id="cleanup-close" class="quiet" aria-label="닫기" type="button">닫기</button></div><p id="cleanup-project" class="folder-path"></p><p id="cleanup-note"></p><div id="cleanup-plan"></div><p id="cleanup-pending" class="pending-note"></p><p id="cleanup-error" role="alert"></p><div class="dialog-actions"><button id="cleanup-cancel" type="button" class="quiet">취소</button><button id="cleanup-confirm" type="button" disabled>정리 실행</button></div></dialog><dialog id="usage-notice" aria-labelledby="usage-notice-title" style="max-width:min(460px,calc(100vw - 32px))">
+</section><section class="finished-script-intake" aria-label="완성 대본 입력">
+  <button id="finished-script-open" type="button" disabled>00완성대본입력</button>
+  <p id="finished-script-status" role="status" hidden></p>
+</section><div class="section-heading"><h2>제작 단계</h2><span>단계 실행은 이 채팅에서 요청하세요.</span></div><main id="steps" aria-label="야담 제작 단계별 현황"></main><footer><span id="connection" role="status">현황에 연결하는 중…</span><span><span id="chat-guide">채팅에서 제작을 이어가세요.</span></span></footer><section class="project-finish" aria-label="프로젝트 종료"><button id="project-close" type="button" disabled>이 프로젝트 종료</button><p class="finish-help">외부 캡컷에서 작업을 마쳤다면 종료할 수 있습니다. 종료 후에도 이 채팅에서 언제든 추가 작업을 요청하세요.</p><p id="project-close-error" role="alert"></p><div id="project-closed-message" role="status" hidden>100만유튜버 화이팅!! 새채팅에서 프로젝트를 시작해주세요</div></section></div><dialog id="cleanup-dialog" aria-labelledby="cleanup-dialog-title"><div class="dialog-heading"><div><span class="label">정리 전 확인</span><h2 id="cleanup-dialog-title">현재 작품 폴더 정리</h2></div><button id="cleanup-close" class="quiet" aria-label="닫기" type="button">닫기</button></div><p id="cleanup-project" class="folder-path"></p><p id="cleanup-note"></p><div id="cleanup-plan"></div><p id="cleanup-pending" class="pending-note"></p><p id="cleanup-error" role="alert"></p><div class="dialog-actions"><button id="cleanup-cancel" type="button" class="quiet">취소</button><button id="cleanup-confirm" type="button" disabled>정리 실행</button></div></dialog><dialog id="finished-script-dialog" aria-labelledby="finished-script-title">
+  <form id="finished-script-form">
+    <div class="dialog-heading"><h2 id="finished-script-title">00완성대본입력</h2><button id="finished-script-close" class="quiet" type="button">닫기</button></div>
+    <p>원문을 그대로 저장하고 1~6단계를 순서대로 진행합니다. 현재 작품의 진행 기록은 보관됩니다.</p>
+    <label for="finished-script-name">작품 제목</label>
+    <input id="finished-script-name" type="text" maxlength="90" autocomplete="off">
+    <label for="finished-script-text">완성 대본</label>
+    <textarea id="finished-script-text" rows="9" placeholder="대본 전체를 붙여넣으세요."></textarea>
+    <label for="finished-script-file">또는 UTF-8 TXT·MD 파일</label>
+    <input id="finished-script-file" type="file" accept=".txt,.md,text/plain,text/markdown">
+    <p id="finished-script-error" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="finished-script-resume" class="quiet" type="button" hidden>중단된 단계 이어가기</button><button id="finished-script-submit" type="submit">1~6단계 시작</button></div>
+  </form>
+</dialog><dialog id="usage-notice" aria-labelledby="usage-notice-title" style="max-width:min(460px,calc(100vw - 32px))">
 <h2 id="usage-notice-title">사용 권한 안내</h2>
 <p>이 자료는 제작자가 허락한 범위에서만 사용할 수 있습니다. 사전 허락 없이 사용·복제·수정·재배포하거나 다른 사람에게 공유하지 마세요.</p>
 <form method="dialog" class="dialog-actions"><button type="submit">확인</button></form>

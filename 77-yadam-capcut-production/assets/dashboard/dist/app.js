@@ -850,9 +850,94 @@ topicNext.addEventListener('click',()=>{
  void requestTopicChoice('/api/topic-choice/next',{batchNumber:topicBatchNumber});
 });
 
+const finishedScriptButton=document.getElementById('finished-script-open');
+const finishedScriptStatus=document.getElementById('finished-script-status');
+const finishedScriptDialog=document.getElementById('finished-script-dialog');
+const finishedScriptForm=document.getElementById('finished-script-form');
+const finishedScriptName=document.getElementById('finished-script-name');
+const finishedScriptText=document.getElementById('finished-script-text');
+const finishedScriptFile=document.getElementById('finished-script-file');
+const finishedScriptError=document.getElementById('finished-script-error');
+const finishedScriptResume=document.getElementById('finished-script-resume');
+const finishedScriptSubmit=document.getElementById('finished-script-submit');
+let finishedScriptSending=false;
+let exactPastedScript=null;
+
+function updateFinishedScript(){
+ const intake=dashboardWork.externalScript;
+ finishedScriptButton.disabled=!session||!signature||!dashboardRunner.available||dashboardRunner.busy||finishedScriptSending||resetBusy||cleanupBusy||projectCloseBusy;
+ finishedScriptStatus.hidden=!intake;
+ finishedScriptStatus.textContent=intake?(intake.phase==='running'&&!dashboardRunner.busy?
+  '자동 작업이 중단됐습니다. 00완성대본입력에서 이어갈 수 있습니다.':intake.message??''):'';
+ finishedScriptResume.hidden=!intake||intake.phase==='completed';
+}
+finishedScriptButton.addEventListener('click',()=>{
+ if(finishedScriptButton.disabled)return;
+ finishedScriptError.hidden=true;
+ finishedScriptDialog.showModal();
+ finishedScriptName.focus();
+});
+document.getElementById('finished-script-close').addEventListener('click',()=>{if(!finishedScriptSending)finishedScriptDialog.close();});
+finishedScriptDialog.addEventListener('cancel',event=>{if(finishedScriptSending)event.preventDefault();});
+finishedScriptText.addEventListener('input',()=>{exactPastedScript=null;});
+finishedScriptText.addEventListener('paste',event=>{
+ if(finishedScriptText.selectionStart!==0||finishedScriptText.selectionEnd!==finishedScriptText.value.length||!event.clipboardData)return;
+ event.preventDefault();
+ exactPastedScript=event.clipboardData.getData('text/plain');
+ finishedScriptText.value=exactPastedScript;
+});
+finishedScriptFile.addEventListener('change',()=>{
+ const file=finishedScriptFile.files[0];
+ if(file&&!finishedScriptName.value.trim())finishedScriptName.value=file.name.replace(/\.(txt|md)$/i,'');
+});
+async function submitFinishedScript(resume){
+ if(finishedScriptSending)return;
+ finishedScriptSending=true;
+ finishedScriptError.hidden=true;
+ finishedScriptSubmit.disabled=true;
+ finishedScriptResume.disabled=true;
+ updateFinishedScript();
+ try{
+  const payload={expectedProjectPath:activeProjectPath??null,resetAt:dashboardWork.resetAt??null,resume};
+  if(!resume){
+   payload.title=finishedScriptName.value;
+   const file=finishedScriptFile.files[0];
+   if(file&&(exactPastedScript??finishedScriptText.value).trim())throw Error('대본을 붙여넣거나 파일을 선택하는 방법 중 하나만 사용해 주세요.');
+   if(file){
+    if(file.size>1024*1024)throw Error('1MB 이하의 TXT·MD 파일을 선택해 주세요.');
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const parts=[];
+    for(let i=0;i<bytes.length;i+=16384)parts.push(String.fromCharCode(...bytes.subarray(i,i+16384)));
+    payload.file=btoa(parts.join(''));
+   }else payload.text=exactPastedScript??finishedScriptText.value;
+  }
+  const response=await fetch('/api/script/finished'+query,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+  });
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'자동 제작을 시작하지 못했습니다.');
+  finishedScriptForm.reset();
+  exactPastedScript=null;
+  finishedScriptDialog.close();
+  dashboardRunner={...dashboardRunner,busy:true};
+  signature='';
+ }catch(error){
+  finishedScriptError.textContent=error.message;
+  finishedScriptError.hidden=false;
+ }finally{
+  finishedScriptSending=false;
+  finishedScriptSubmit.disabled=false;
+  finishedScriptResume.disabled=false;
+  updateFinishedScript();
+  await refresh();
+ }
+}
+finishedScriptForm.addEventListener('submit',event=>{event.preventDefault();void submitFinishedScript(false);});
+finishedScriptResume.addEventListener('click',()=>void submitFinishedScript(true));
+
 async function refresh(){if(fetching)return;fetching=true;try{const r=await fetch('/api/snapshot'+query,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();const snapshot=await r.json();if(snapshot.session!==session||!snapshot.steps||typeof snapshot.steps!=='object')throw Error();container.classList.remove('connection-lost');const next=JSON.stringify(snapshot);if(next!==signature){signature=next;statuses=snapshot.steps;imageReview=snapshot.imageReview??{};const current=snapshot.current||{};projectClosed=current.projectStatus==='closed';activeProjectPath=current.projectPath;dashboardWork=current;dashboardResultSteps=snapshot.resultSteps??[];dashboardRunner=snapshot.runner??{available:false,busy:false,runs:{}};dashboardSynopsisRevision=snapshot.synopsisRevision??null;dashboardStageResetOnly=snapshot.stageResetOnly===true;showTopicChoice(current);updateTopicButton();
 chatGuide.textContent=current.step===2&&current.status==='ready'?'채팅에 “2”를 보내면 시놉시스를 시작합니다.':current.topic?'채팅에 “7”처럼 진행할 단계 번호만 보내세요.':'채팅에 “1”을 보내면 주제와 길이를 고를 수 있어요.';
-updateProjectClose(current);steps=expandedSteps;showChannelName(snapshot.channelName||'');document.querySelector('.project-info h2').textContent=current.topic||'작품 선택 전';document.querySelector('.project-info p').textContent=current.topic?[(current.duration||'길이 미정'),'고전풍 창작'].join(' · '):'현황표에서 주제와 영상 길이를 골라주세요.';paint()}resetButton.disabled=!session||resetBusy||dashboardRunner.busy;document.getElementById('connection').textContent='현황 연결됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch{container.classList.add('connection-lost');document.getElementById('connection').textContent='현황 연결 끊김 · 표시된 상태는 최신이 아닐 수 있습니다.'}finally{fetching=false}}
+updateProjectClose(current);updateFinishedScript();steps=expandedSteps;showChannelName(snapshot.channelName||'');document.querySelector('.project-info h2').textContent=current.topic||'작품 선택 전';document.querySelector('.project-info p').textContent=current.topic?[(current.duration||'길이 미정'),current.externalScript?'완성 대본':'고전풍 창작'].join(' · '):'현황표에서 주제와 영상 길이를 골라주세요.';paint()}resetButton.disabled=!session||resetBusy||dashboardRunner.busy;document.getElementById('connection').textContent='현황 연결됨 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch{container.classList.add('connection-lost');document.getElementById('connection').textContent='현황 연결 끊김 · 표시된 상태는 최신이 아닐 수 있습니다.'}finally{fetching=false}}
 let checkingImages=false;
 let refreshTimer;
 let imageReviewTimer;

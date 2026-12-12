@@ -95,3 +95,15 @@ button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:12px 17px;
 .result-open-notice strong{font-size:14px}
 .result-open-notice.is-error{background:#fff0ee;border-color:#e3a39b;color:#7a281c}
 #stage-result-panel[hidden],#stage-notice[hidden]{display:none}
+
+.finished-script-intake{margin:10px 0 14px}
+#finished-script-open{display:block;width:100%;min-height:38px;padding:7px 14px;border:2px dashed #a93808;border-radius:8px;background:#c3440c;color:#fff;font-weight:750;text-align:left}
+#finished-script-open:not(:disabled):hover{background:#a93808;border-color:#8f320e}
+#finished-script-open:focus-visible{outline:2px solid #8f320e;outline-offset:3px}
+#finished-script-status{margin:8px 2px 0;font-size:.85rem;color:#674b3f}
+#finished-script-form{display:grid;gap:9px}
+#finished-script-form label{font-weight:650}
+#finished-script-form textarea,#finished-script-name{width:100%;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid #d6b39d;border-radius:7px;background:#fff;color:#241b15;font:inherit}
+#finished-script-form textarea{resize:vertical;min-height:110px}
+#finished-script-file{max-width:100%}
+#finished-script-error{color:#af3019;margin:4px 0}
