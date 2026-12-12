@@ -201,7 +201,7 @@ function startExplorerBridge(){
     if(Buffer.byteLength(body)>4096)throw Error('요청이 너무 큽니다.');
    }
    const {step,file,expectedProjectPath,resetAt}=JSON.parse(body);
-   if(!Number.isInteger(step)||step<1||step>14||(file!==null&&typeof file!=='string'))throw Error('결과 파일을 선택해 주세요.');
+   if(!Number.isInteger(step)||step<1||step>15||(file!==null&&typeof file!=='string'))throw Error('결과 파일을 선택해 주세요.');
    const query='?session='+encodeURIComponent(session);
    async function readDashboard(route){
     const response=await fetch(dashboard+route,{signal:AbortSignal.timeout(3500)});

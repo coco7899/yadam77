@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -191,6 +192,7 @@ export function createStageRunner({stateBase,workspaceRoot,skillRoot,cli,onResul
    `현재 단계 파일: ${sessionFiles.steps}`,
    `연결된 현황표 채팅 ID: ${session}. 현황표 스크립트에 채팅 ID가 필요하면 이 값을 명시적으로 전달하세요.`,
    '현재 현황, 이 단계의 기록, 필요한 승인 자료만 읽으세요. 변경되지 않은 산출물과 검수 결과는 재사용하고, 일부 수정은 바뀐 구간과 연결부를 확인하세요. 개수·해시·시간·자막·파일 경로 대조는 로컬 도구로 처리하고 검증 요약만 읽으세요. 필수 검수와 사용자 승인은 지키세요.',
+   step>=11&&step<=13?`CapCut에 새로 가져올 파일의 절대 경로를 JSON 배열에 저장하세요. node로 ${path.join(path.dirname(fileURLToPath(import.meta.url)),'capcut-source-folder.mjs')}에 작품 폴더와 목록 파일을 넘기고, 결과의 file 경로를 사용하세요. 기존 편집을 보존하세요.`:'',
    '작품은 ❤️야담작업 아래의 기존 폴더를 먼저 사용하세요. 연결된 작품과 이 세션의 상태만 갱신하고 dashboardSession과 resetAt을 보존하세요. 실제 결과 파일과 TXT를 단계의 resultFiles로 연결하세요. 현황표에는 진행 결과, 파일, 필요한 다음 입력만 짧게 써 주세요. 저장한 본문은 응답에 다시 출력하지 마세요.',
    step>=(current.restartFromStep??(current.dubbingRestartAt?4:Infinity))?'사용자가 현황표의 별로 이 작품의 일부 단계를 초기화했습니다. 유지된 앞 단계의 결과를 사용하세요. 승인 대본이 있다면 current-work.json의 approvedScript.path와 sha256을 비교하세요. 초기화한 단계의 이전 제작 파일은 해당 입력과 일치하는지 확인하고, 새로 만드는 파일은 이전 파일을 덮지 않도록 구별되는 위치에 저장하세요. 새 결과 경로를 현재 단계에 기록하세요. 2단계에서 시놉시스를 다시 만들면 최종 MD 경로를 steps.json의 2단계 synopsisPath에도 기록하세요.':'',
    '필요한 자료나 사용자의 결정이 빠졌으면 해당 단계만 awaiting_input으로 기록하고 최종 응답에 필요한 자료와 선택을 분명히 적으세요. 추측으로 승인하거나, 사용할 수 없는 도구로 만든 결과를 완료 처리하지 마세요. 이 실행에서 확인 가능한 진행을 먼저 하세요.',

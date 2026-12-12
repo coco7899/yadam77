@@ -1,5 +1,5 @@
 const currentSteps=['주제 선택','시놉시스','대본 작성·두 번 검수','더빙용 원고 확정','스타일·캐릭터·참조 에셋','이미지프롬프트생성','파일 검증·스토리 매칭\n(SRT, MP3 파일 제공)','이미지 연결표','본편 렌더링·검수','CapCut으로 보내기','인트로 제작','썸네일·업로드 준비'];
-const expandedSteps=[...currentSteps.slice(0,9),'폴더 정리',...currentSteps.slice(9,11),'페르소나 고정화자 나레이션\n(별도 영상제작권유)',currentSteps[11]];
+const expandedSteps=[...currentSteps.slice(0,9),'폴더 정리',...currentSteps.slice(9,11),'페르소나 고정화자 나레이션\n(별도 영상제작권유)',currentSteps[11],'최종 CapCut 소스 정리'];
 let steps=expandedSteps;
 let projectClosed=false,activeProjectPath=null,projectCloseBusy=false;
 let stageCompleteBusy=null;
@@ -215,6 +215,14 @@ function paint(){
    button.disabled=!session||!activeProjectPath||!complete(9)||required.has(9)||cleanupBusy||projectCloseBusy||stageCompleteBusy!==null||dashboardRunner.busy;
    if(!complete(9)||required.has(9))button.title='9단계 본편 검수 완료 후 폴더를 정리할 수 있어요.';
    button.addEventListener('click',()=>void openCleanup('precapcut'));
+   card.append(button);
+  }
+  if(n===15){
+   const button=document.createElement('button');
+   button.type='button';button.className='stage-complete';
+   button.textContent=complete(15)?'최종 CapCut 소스 다시 확인':'최종 CapCut 소스 정리';
+   button.disabled=!session||!activeProjectPath||cleanupBusy||projectCloseBusy||stageCompleteBusy!==null||dashboardRunner.busy;
+   button.addEventListener('click',()=>void organizeFinalSources());
    card.append(button);
   }
   if(n>=11&&n<=13){
@@ -907,7 +915,7 @@ channelForm.addEventListener('submit',async event=>{
 });
 const cleanupDialog=document.getElementById('cleanup-dialog');
 const cleanupConfirm=document.getElementById('cleanup-confirm');
-let cleanupToken=null,cleanupBusy=false,cleanupController=null;
+let cleanupToken=null,cleanupBusy=false,cleanupController=null,cleanupMode=null;
 async function cleanupRequest(action,input={},signal){
  const response=await fetch('/api/cleanup/'+action+query,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal});
  const result=await response.json();if(!response.ok)throw Error(result.error||'정리 요청에 실패했습니다.');return result;
@@ -918,11 +926,43 @@ function planSection(title,items){
  else{const list=document.createElement('ul');for(const text of items){const li=document.createElement('li');li.textContent=text;list.append(li);}section.append(list);}
  document.getElementById('cleanup-plan').append(section);
 }
+async function organizeFinalSources(){
+ if(cleanupBusy||!activeProjectPath)return;
+ cleanupBusy=true;
+ document.getElementById('cleanup-dialog-title').textContent='최종 CapCut 소스 정리';
+ document.getElementById('cleanup-project').textContent=activeProjectPath;
+ document.getElementById('cleanup-note').textContent='저장된 CapCut 타임라인과 소스를 확인하고 있습니다…';
+ document.getElementById('cleanup-plan').replaceChildren();
+ document.getElementById('cleanup-error').textContent='';
+ document.getElementById('cleanup-pending').textContent='';
+ cleanupConfirm.hidden=true;
+ cleanupDialog.showModal();
+ for(const id of ['cleanup-close','cleanup-cancel'])document.getElementById(id).disabled=true;
+ try{
+  const result=await cleanupRequest('execute',{mode:'capcut-final',expectedProjectPath:activeProjectPath});
+  document.getElementById('cleanup-note').textContent=result.message;
+  planSection('정리 결과',[result.folder,'소스 목록 '+result.reportPath]);
+  if(result.relink.length)planSection('CapCut에서 다시 연결할 파일',result.relink.map(item=>item.from+' → '+item.to));
+  if(result.missing.length)planSection('찾을 수 없는 파일 또는 복합 클립',result.missing);
+  if(result.relink.length)document.getElementById('cleanup-pending').textContent='CapCut에서 보관본에 연결하고 저장한 뒤 다시 확인하세요.';
+  signature='';
+ }catch(error){
+  document.getElementById('cleanup-note').textContent='';
+  document.getElementById('cleanup-error').textContent=error.message;
+ }finally{
+  cleanupBusy=false;
+  for(const id of ['cleanup-close','cleanup-cancel'])document.getElementById(id).disabled=false;
+  await refresh();
+ }
+}
 async function openCleanup(mode){
+ cleanupConfirm.hidden=false;
+ cleanupMode=mode;
+ document.getElementById('cleanup-dialog-title').textContent='현재 작품 폴더 정리';
  cleanupToken=null;cleanupConfirm.disabled=true;cleanupConfirm.textContent='정리 실행';document.getElementById('cleanup-error').textContent='';document.getElementById('cleanup-plan').replaceChildren();document.getElementById('cleanup-project').textContent='현재 작품의 파일과 참조를 확인하고 있습니다…';document.getElementById('cleanup-note').textContent='';document.getElementById('cleanup-pending').textContent='';cleanupDialog.showModal();
  cleanupController=new AbortController();
  try{
-  const result=await cleanupRequest('preview',{mode},cleanupController.signal);if(!cleanupDialog.open)return;
+  const result=await cleanupRequest('preview',{mode,expectedProjectPath:activeProjectPath},cleanupController.signal);if(!cleanupDialog.open)return;
   cleanupToken=result.token;document.getElementById('cleanup-project').textContent=result.projectPath;document.getElementById('cleanup-note').textContent=result.note;
   const where=m=>m.from+' → '+m.to;
   const moves=result.moves.filter(m=>!m.unused),copies=result.copies.filter(m=>!m.unused);
@@ -943,8 +983,9 @@ cleanupConfirm.addEventListener('click',async()=>{
  cleanupBusy=true;cleanupConfirm.disabled=true;cleanupConfirm.textContent='정리 중…';document.getElementById('cleanup-error').textContent='';
  for(const id of ['cleanup-close','cleanup-cancel'])document.getElementById(id).disabled=true;
  try{
-  const result=await cleanupRequest('execute',{token:cleanupToken});cleanupToken=null;
-  document.getElementById('cleanup-plan').replaceChildren();planSection(result.message,[`이동 ${result.moved}개 · 사본 ${result.copied}개 · 미사용 보관 ${result.unused}개 · 외부에서 모은 파일 ${result.external}개`,`문서 경로 갱신 ${result.referenceUpdates}개`,`정리 안내: ${result.reportPath}`]);
+  const result=await cleanupRequest('execute',{token:cleanupToken,mode:cleanupMode});cleanupToken=null;
+  document.getElementById('cleanup-plan').replaceChildren();
+  planSection(result.message,[`이동 ${result.moved}개 · 사본 ${result.copied}개 · 미사용 보관 ${result.unused}개 · 외부에서 모은 파일 ${result.external}개`,`문서 경로 갱신 ${result.referenceUpdates}개`,`정리 안내: ${result.reportPath}`]);
   document.getElementById('cleanup-pending').textContent=result.mode==='precapcut'?'11단계 CapCut 등록을 진행할 수 있습니다.':result.finished?'최종 폴더 정리가 끝났습니다.':`미완료 단계 ${result.pending.join(', ')}번은 제작 상태를 유지했습니다.`;
   cleanupConfirm.textContent='정리 완료';signature='';
  }catch(error){cleanupToken=null;document.getElementById('cleanup-error').textContent=error.message+' 창을 닫고 정리 대상을 다시 확인해 주세요.';cleanupConfirm.textContent='다시 확인 필요';}

@@ -180,7 +180,7 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       const next=rewrite(t.text,t.file,nextFile,root,referenceMoves);
       if(next!==t.text)updates.push({from:t.file,file:nextFile,original:t.text,next});
     }
-    const pending=Array.from({length:ctx.current.workflowOrderVersion===4?14:13},(_,i)=>i+1).filter(n=>n!==(mode==='precapcut'?10:0)&&(ctx.steps[n]?.state!=='completed'||ctx.imageReview.required?.includes(n)));
+    const pending=Array.from({length:ctx.current.workflowOrderVersion===4?15:13},(_,i)=>i+1).filter(n=>n!==(mode==='precapcut'?10:0)&&(ctx.steps[n]?.state!=='completed'||ctx.imageReview.required?.includes(n)));
     return {moves,copies,preserved,updates,pending,stamp,referenceMoves};
   }
   function isOutput(value){return /^본편최종결과\/[^/]+\.(?:mp4|mov|webm|mkv)$/i.test(value)||value.startsWith('유튜브업로드/');}
@@ -320,8 +320,8 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
       entry.reviewedImageRevision=ctx.imageReview.revision;
     }
     const steps={...ctx.steps,[step]:entry};
-    const pending=Array.from({length:upgraded?14:13},(_,i)=>i+1).filter(n=>steps[n]?.state!=='completed'||(n!==step&&affected.includes(n)));
-    const current={...ctx.current,projectStatus:pending.length?'in_progress':'finished',status:pending.length?'awaiting_input':'completed',step:pending[0]||(upgraded?14:13),nextInput:pending.length?`${pending[0]}단계 작업을 채팅에서 이어가세요.`:'제작 단계 완료 · 폴더 정리 또는 프로젝트 종료를 선택하세요.'};
+    const pending=Array.from({length:upgraded?15:13},(_,i)=>i+1).filter(n=>steps[n]?.state!=='completed'||(n!==step&&affected.includes(n)));
+    const current={...ctx.current,projectStatus:pending.length?'in_progress':'finished',status:pending.length?'awaiting_input':'completed',step:pending[0]||(upgraded?15:13),nextInput:pending.length?`${pending[0]}단계 작업을 채팅에서 이어가세요.`:'제작 단계 완료 · 폴더 정리 또는 프로젝트 종료를 선택하세요.'};
     if(ctx.current.projectStatus==='closed')current.resumedAt=at;
     const snapshot=path.join(ctx.root,'현황표상태.json'),record=path.join(ctx.root,'00_제작진행.md');
     const originals=[ctx.currentFile,ctx.stepsFile,snapshot,record].map(file=>[file,fs.existsSync(file)?fs.readFileSync(file):null]);
@@ -361,7 +361,7 @@ export function createCleanup({stateBase,allowedRoot='D:\\1CODEX\\야담작업',
   }
 
   function restartStage(session,{step,expectedProjectPath,resetAt:expectedResetAt},{carryFields=[]}={}) {
-    if(!Number.isInteger(step)||step<1||step>14)fail('초기화할 단계를 확인해 주세요.');
+    if(!Number.isInteger(step)||step<1||step>15)fail('초기화할 단계를 확인해 주세요.');
     const {stateDir,currentFile,stepsFile}=sessionFiles(session);
     const current=json(currentFile), steps=json(stepsFile);
     if(current.dashboardSession!==session||(current.projectPath??null)!==expectedProjectPath||(current.resetAt??null)!==expectedResetAt){

@@ -18,7 +18,7 @@ export function destination(relative){
  const p=relative.replaceAll('\\','/'),name=p.split('/').at(-1),ext=name.split('.').at(-1).toLowerCase();
  if(['00_제작진행.md','프로젝트안내.md','현황표상태.json','AGENTS.md'].includes(p))return p;
  // Final canonical folders are stable across repeat runs.
- if(/^(이미지폴더|오디오자막소스|본편최종결과|유튜브업로드|제작관리)\//.test(p)||/^더빙원고\/(본문종합|분할더빙원고)\//.test(p)||/^인트로영상\/(인트로이미지|인트로영상|제작자료)\//.test(p))return p;
+ if(/^(CapCut소스|이미지폴더|오디오자막소스|본편최종결과|유튜브업로드|제작관리)\//.test(p)||/^더빙원고\/(본문종합|분할더빙원고)\//.test(p)||/^인트로영상\/(인트로이미지|인트로영상|제작자료)\//.test(p))return p;
  if(ext==='mp3')return '오디오자막소스/MP3/'+name;
  if(ext==='srt')return '오디오자막소스/SRT/'+name;
  if(ext==='wav')return '오디오자막소스/WAV/'+name;
