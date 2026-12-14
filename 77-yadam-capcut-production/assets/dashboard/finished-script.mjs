@@ -7,7 +7,7 @@ const sourcePath='더빙원고/본문종합/완성대본_원본.txt';
 const fullPath='더빙원고/본문종합/본편_종합_더빙원고.txt';
 const partDir='더빙원고/분할더빙원고';
 const verificationPath=partDir+'/분할검증.json';
-const synopsisPath='제작관리/시놉시스.md';
+const renderScope='intro_body_author_closing';
 const stages=['','주제 선택','시놉시스','대본 확정','더빙용 원고 확정','스타일·캐릭터·참조 에셋','이미지프롬프트생성'];
 const digest=raw=>createHash('sha256').update(raw).digest('hex');
 const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
@@ -87,7 +87,7 @@ function writeDubbing(project,raw){
   }
   const file=String(files.length+1).padStart(2,'0')+'_본편더빙원고.txt';
   const content=Buffer.from(chars.slice(start,end).join(''),'utf8');
-  files.push({file,section:'본편',characters:end-start,start,end});
+  files.push({file,section:'전체합본',characters:end-start,start,end});
   buffers.push(content);
   start=end;
  }
@@ -96,7 +96,7 @@ function writeDubbing(project,raw){
  put(path.join(project,partDir,'00_발화기준원문.txt'),raw);
  files.forEach((item,index)=>put(path.join(project,partDir,item.file),buffers[index]));
  save(path.join(project,verificationPath),{source:sourcePath,fullFile:fullPath,sha256:digest(raw),characters:chars.length,join:'',files});
- return [document('본문 전체 TXT',fullPath),...files.map((item,index)=>document('더빙 원고 '+(index+1),partDir+'/'+item.file)),document('분할 검증',verificationPath)];
+ return [document('전체합본 더빙 TXT',fullPath),...files.map((item,index)=>document('더빙 원고 '+(index+1),partDir+'/'+item.file)),document('분할 검증',verificationPath)];
 }
 
 function finishEntry(text,resultFiles,extra={}){
@@ -129,20 +129,22 @@ export function createFinishedScriptFlow({stateBase,allowedRoot,runner}){
    const at=now();
    const next={...current,step,status:phase==='running'?'running':'awaiting_input',nextInput:message,updatedAt:at,
     approvedScriptPath:sourcePath,approvedScript:{path:sourcePath,sha256:identity.sha256},
-    externalScript:{...identity,phase,step,message,updatedAt:at}};
+    externalScript:{...identity,renderScope,phase,step,message,updatedAt:at}};
    updateBoth(currentFile,next,stepsFile,steps);
    if(phase!=='running')save(path.join(project,'현황표상태.json'),{steps,current:next,currentWork:next,chatId:session});
    return next;
   };
   void (async()=>{
-   let step=2;
+   let step=3;
    try{
-    for(step=2;step<=6;step++){
+    for(step=3;step<=6;step++){
      let current=json(currentFile),steps=json(stepsFile);
      if(current.resetAt!==initial.resetAt||current.projectPath!==project)throw Error('현재 작품이 변경되었습니다.');
      const raw=readSource(project,identity.sha256);
+     for(const n of [1,2])if(steps[n]?.state!=='completed')steps[n]={state:'skipped'};
      if(steps[step]?.state==='completed')continue;
      const message=step+'단계 '+stages[step]+' 진행 중';
+     steps[step]={...steps[step],state:'running',updatedAt:now()};
      current=status(current,steps,step,'running',message);
      if(step===3){
       steps[3]=finishEntry('받은 완성 대본을 원문 그대로 확정했습니다.',[document('승인 대본',sourcePath)],{approvedScript:sourcePath});
@@ -162,20 +164,17 @@ export function createFinishedScriptFlow({stateBase,allowedRoot,runner}){
       if(result?.phase==='failed')throw Error(result.text);
       const entry=steps[step];
       const outputs=entry?.resultFiles??[];
-      if(step===2&&usableFile(project,synopsisPath)){
-       steps[2]=finishEntry('완성 대본의 내용을 바탕으로 시놉시스를 정리했습니다.',[document('시놉시스',synopsisPath)],{...entry,synopsisPath});
-       current.synopsisPath=synopsisPath;
-       updateBoth(currentFile,current,stepsFile,steps);
-      }else{
-       const artifacts=outputs.map(item=>item?.path??item?.file).filter(file=>usableFile(project,file));
-       const verified=step===5?artifacts.some(file=>/\.(png|jpe?g|webp)$/i.test(file)):
+      const artifacts=outputs.map(item=>item?.path??item?.file).filter(file=>usableFile(project,file));
+      const verified=step===5?artifacts.some(file=>/\.(png|jpe?g|webp)$/i.test(file)):
         step===6?artifacts.some(file=>file.endsWith('.json'))&&artifacts.some(file=>/\.(txt|md)$/i.test(file)):false;
-       if(entry?.state!=='completed'||!verified)
+      if(entry?.state!=='completed'||!verified)
         throw Error(entry?.state==='completed'?step+'단계의 필수 결과 파일을 확인하지 못했습니다.':result?.text||step+'단계 결과를 확인해 주세요.');
-      }
      }
     }
-    status(json(currentFile),json(stepsFile),7,'completed','1~6단계 완료 · 7단계 더빙 음원과 SRT를 준비해 주세요.');
+    const nextInput='3~6단계 완료 · 인트로부터 작가의 한마디까지 포함한 전체 MP3와 SRT 또는 구간별 자료를 준비해 주세요.';
+    const ready=json(stepsFile);
+    if(!ready[7])ready[7]={state:'awaiting_input',nextInput,updatedAt:now()};
+    status(json(currentFile),ready,7,'completed',nextInput);
    }catch(error){
     const current=json(currentFile),steps=json(stepsFile);
     if(current.resetAt!==initial.resetAt||current.projectPath!==project)return;
@@ -212,12 +211,12 @@ export function createFinishedScriptFlow({stateBase,allowedRoot,runner}){
   }
   const next={
    skill:'77-yadam-capcut-production',workflowOrderVersion:4,dashboardSession:session,projectPath:project,topic:title,
-   step:2,duration:'약 '+Math.max(1,Math.round(Array.from(text).length/300))+'분',status:'running',projectStatus:'in_progress',
-   nextInput:'2단계 시놉시스 진행 중',resetAt:at,updatedAt:at,
+   step:3,duration:'약 '+Math.max(1,Math.round(Array.from(text).length/300))+'분',status:'running',projectStatus:'in_progress',
+   nextInput:'3단계 원문 확정 진행 중',resetAt:at,updatedAt:at,
    approvedScriptPath:sourcePath,approvedScript:{path:sourcePath,sha256},
-   externalScript:{sourcePath,sha256,phase:'running',step:2,message:'완성 대본을 저장했습니다.'}
+   externalScript:{sourcePath,sha256,renderScope,phase:'running',step:3,message:'완성 대본을 저장했습니다.'}
   };
-  updateBoth(currentFile,next,stepsFile,{1:finishEntry('입력한 제목으로 작품을 시작했습니다.',[document('완성 대본 원본',sourcePath)])});
+  updateBoth(currentFile,next,stepsFile,{1:{state:'skipped'},2:{state:'skipped'}});
   queue(session,currentFile,stepsFile,next);
   return {projectPath:project};
  }

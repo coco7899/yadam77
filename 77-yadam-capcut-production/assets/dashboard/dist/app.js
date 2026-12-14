@@ -135,10 +135,13 @@ function paint(){
  paintReviewPrompt();
  container.querySelectorAll(':scope > .step').forEach(card=>card.remove());
  const required=new Set(imageReview.required??[]);
- const complete=n=>statuses[n]?.state==='completed'&&!required.has(n);
- const done=steps.filter((_,i)=>complete(i+1)).length;
- document.getElementById('progress').textContent=`${done} / ${steps.length}`;
- document.getElementById('meter').max=steps.length;
+ const imported=Boolean(dashboardWork.externalScript?.sourcePath&&dashboardWork.externalScript?.sha256);
+ const skip=n=>imported&&n<=2&&statuses[n]?.state==='skipped';
+ const complete=n=>skip(n)||(statuses[n]?.state==='completed'&&!required.has(n));
+ const done=steps.filter((_,i)=>!skip(i+1)&&complete(i+1)).length;
+ const total=steps.filter((_,i)=>!skip(i+1)).length;
+ document.getElementById('progress').textContent=`${done} / ${total}`;
+ document.getElementById('meter').max=total;
  document.getElementById('meter').value=done;
  const restartStep=dashboardWork.restartFromStep&&dashboardWork.step;
  const current=restartStep>=1&&restartStep<=steps.length&&!complete(restartStep)
@@ -163,7 +166,7 @@ function paint(){
   num.textContent=String(n).padStart(2,'0');
   const mark=document.createElement('span');
   mark.className='mark';
-  mark.textContent=review?'!':complete(n)?'✓':inProgress?'…':index===current?'다음':'';
+  mark.textContent=skip(n)?'—':review?'!':complete(n)?'✓':inProgress?'…':index===current?'다음':'';
   const numberGroup=document.createElement('span');
   numberGroup.className='step-number-group';
   const restart=document.createElement('button');
@@ -172,17 +175,17 @@ function paint(){
   restart.textContent='★';
   restart.title=dashboardStageResetOnly?'초기화':'현황표 서버를 다시 열면 초기화할 수 있습니다.';
   restart.setAttribute('aria-label',`${n}단계부터 초기화`);
-  restart.disabled=!canRestartStage(n);
+  restart.disabled=skip(n)||!canRestartStage(n);
   restart.addEventListener('click',()=>void restartStage(n,restart));
   numberGroup.append(num,restart);
   top.append(numberGroup,mark);
   const name=document.createElement('h2');
-  name.textContent=title;
+  name.textContent=imported&&n===9?'전체합본 렌더링·검수':imported&&n===3?'완성 대본 원문 확정':title;
   if(n===2)name.tabIndex=-1;
   name.style.whiteSpace='pre-line';
   const text=document.createElement('p');
   text.className='state';
-  text.textContent=inProgress?(run?.stalled?'응답 지연 · 상태 확인 필요':'진행 중'):run?.phase==='failed'||run?.phase==='interrupted'?'작업 중단 · 채팅에서 다시 요청':
+  text.textContent=skip(n)?'생략':inProgress?(run?.stalled?'응답 지연 · 상태 확인 필요':'진행 중'):run?.phase==='failed'||run?.phase==='interrupted'?'작업 중단 · 채팅에서 다시 요청':
    review
    ?(state==='completed'||entry.previousCompletions?.length?'이전 완료 기록 있음 · 재검수 필요':'재검수 필요')
    :complete(n)?'완료':state==='running'?'작업 중':state==='awaiting_input'?'입력 대기':state==='failed'?'확인이 필요합니다':index===current?'다음 작업':'대기';
@@ -196,7 +199,7 @@ function paint(){
   if(n===7&&state==='awaiting_input'&&!['failed','interrupted'].includes(run?.phase))text.textContent=entry.nextInput||'MP3와 SRT를 채팅에 첨부하면 7단계를 진행합니다.';
   if(review&&imageReview.scenes?.length)text.title='새 장면 이미지: '+imageReview.scenes.join(', ');
   card.append(top,name,text);
-  const resultKey=stageResultKey(n);
+  const resultKey=skip(n)?null:stageResultKey(n);
   if(resultKey){
    const resultButton=document.createElement('button');
    resultButton.type='button';
