@@ -1,4 +1,4 @@
-const currentSteps=['주제 선택','시놉시스','대본 작성·두 번 검수','더빙용 원고 확정','스타일·캐릭터·참조 에셋','이미지프롬프트생성','파일 검증·스토리 매칭\n(SRT, MP3 파일 제공)','이미지 연결표','본편 렌더링·검수','CapCut으로 보내기','인트로 제작','썸네일·업로드 준비'];
+const currentSteps=['주제 선택','시놉시스','대본 작성·두 번 검수','더빙용 원고 확정','스타일·캐릭터·참조 에셋','이미지프롬프트생성','파일 검증·스토리 매칭\n(MP3 필수 · SRT 선택)','이미지 연결표','본편 렌더링·검수','CapCut으로 보내기','인트로 제작','썸네일·업로드 준비'];
 const expandedSteps=[...currentSteps.slice(0,9),'폴더 정리',...currentSteps.slice(9,11),'페르소나 고정화자 나레이션\n(별도 영상제작권유)',currentSteps[11],'최종 CapCut 소스 정리'];
 let steps=expandedSteps;
 let projectClosed=false,activeProjectPath=null,projectCloseBusy=false;
@@ -196,7 +196,7 @@ function paint(){
    dots.append(...Array.from({length:3},()=>document.createElement('i')));
    text.append(dots);
   }
-  if(n===7&&state==='awaiting_input'&&!['failed','interrupted'].includes(run?.phase))text.textContent=entry.nextInput||'MP3와 SRT를 채팅에 첨부하면 7단계를 진행합니다.';
+  if(n===7&&state==='awaiting_input'&&!['failed','interrupted'].includes(run?.phase))text.textContent=entry.nextInput||'MP3를 첨부하세요. SRT는 제공하면 그대로 사용하고, 없으면 7단계에서 생성합니다.';
   if(review&&imageReview.scenes?.length)text.title='새 장면 이미지: '+imageReview.scenes.join(', ');
   card.append(top,name,text);
   const resultKey=skip(n)?null:stageResultKey(n);
