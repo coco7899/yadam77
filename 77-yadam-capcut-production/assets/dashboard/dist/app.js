@@ -861,6 +861,9 @@ const finishedScriptName=document.getElementById('finished-script-name');
 const finishedScriptText=document.getElementById('finished-script-text');
 const finishedScriptFile=document.getElementById('finished-script-file');
 const finishedScriptError=document.getElementById('finished-script-error');
+const finishedScriptBoundaries=document.getElementById('finished-script-boundaries');
+const finishedScriptBodyStart=document.getElementById('finished-script-body-start');
+const finishedScriptClosingStart=document.getElementById('finished-script-closing-start');
 const finishedScriptResume=document.getElementById('finished-script-resume');
 const finishedScriptSubmit=document.getElementById('finished-script-submit');
 let finishedScriptSending=false;
@@ -877,8 +880,10 @@ function updateFinishedScript(){
 finishedScriptButton.addEventListener('click',()=>{
  if(finishedScriptButton.disabled)return;
  finishedScriptError.hidden=true;
+ const checkingBoundaries=dashboardWork.externalScript?.phase==='paused'&&dashboardWork.externalScript?.step===4;
+ finishedScriptBoundaries.open=checkingBoundaries;
  finishedScriptDialog.showModal();
- finishedScriptName.focus();
+ (checkingBoundaries?finishedScriptBodyStart:finishedScriptName).focus();
 });
 document.getElementById('finished-script-close').addEventListener('click',()=>{if(!finishedScriptSending)finishedScriptDialog.close();});
 finishedScriptDialog.addEventListener('cancel',event=>{if(finishedScriptSending)event.preventDefault();});
@@ -902,6 +907,13 @@ async function submitFinishedScript(resume){
  updateFinishedScript();
  try{
   const payload={expectedProjectPath:activeProjectPath??null,resetAt:dashboardWork.resetAt??null,resume};
+  if(!resume||dashboardWork.externalScript?.step===4){
+   const body=finishedScriptBodyStart.value.trim(),closing=finishedScriptClosingStart.value.trim();
+   if(body||closing){
+    if(!body||!closing)throw Error('본편과 마무리 나레이션의 첫 문구를 모두 입력해 주세요.');
+    payload.dubbingStarts={body,closing};
+   }
+  }
   if(!resume){
    payload.title=finishedScriptName.value;
    const file=finishedScriptFile.files[0];

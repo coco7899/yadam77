@@ -5,6 +5,8 @@ import {createHash,randomUUID} from 'node:crypto';
 export const maxScriptBytes=1024*1024;
 const sourcePath='더빙원고/본문종합/완성대본_원본.txt';
 const fullPath='더빙원고/본문종합/본편_종합_더빙원고.txt';
+const bodyPath='더빙원고/본문종합/본편_전용_더빙원고.txt';
+const maxPartCharacters=10000;
 const partDir='더빙원고/분할더빙원고';
 const verificationPath=partDir+'/분할검증.json';
 const renderScope='intro_body_author_closing';
@@ -73,30 +75,79 @@ function chooseProject(allowedRoot,title){
  return project;
 }
 
-function writeDubbing(project,raw){
- const chars=Array.from(utf8.decode(raw));
- const files=[],buffers=[];
- for(let start=0;start<chars.length;){
-  const cap=Math.min(chars.length,start+10000);
-  let end=cap;
-  if(cap<chars.length){
-   for(let i=cap-1;i>=start+5000;i--){
-    if(chars[i]==='\n'||/[.!?。！？]/.test(chars[i])){end=i+1;break;}
-   }
-   if(chars[end-1]==='\r'&&chars[end]==='\n')end--;
-  }
-  const file=String(files.length+1).padStart(2,'0')+'_본편더빙원고.txt';
-  const content=Buffer.from(chars.slice(start,end).join(''),'utf8');
-  files.push({file,section:'전체합본',characters:end-start,start,end});
-  buffers.push(content);
-  start=end;
+function sectionOffsets(text,marks){
+ if(!marks)return null;
+ function uniqueStart(marker){
+  if(typeof marker!=='string'||!marker.trim()||marker.length>1000||/[\r\n]/.test(marker))return -1;
+  const wanted=marker.trim();
+  const lineStarts=[...text.matchAll(/[^\r\n]+/g)].filter(line=>line[0].trimStart().startsWith(wanted));
+  if(lineStarts.length===1)return lineStarts[0].index;
+  const index=text.indexOf(wanted);
+  return index>=0&&text.indexOf(wanted,index+1)===-1?index:-1;
  }
- if(!Buffer.concat(buffers).equals(raw))throw Error('분할한 원고가 원본과 일치하지 않습니다.');
+ const body=uniqueStart(marks.body),closing=uniqueStart(marks.closing);
+ if(body<=0||closing<=body||![text.slice(0,body),text.slice(body,closing),text.slice(closing)].every(piece=>piece.trim()))return null;
+ return [0,body,closing,text.length];
+}
+
+function recognizeStarts(text){
+ const lines=[...text.matchAll(/[^\r\n]+/g)].filter(line=>line[0].trim());
+ const asHeading=line=>line.trim().replace(/^#{1,6}\s*/,'').replaceAll('**','')
+  .replace(/^[\[【]\s*|\s*[\]】]$/g,'').trim();
+ const bodyHeading=/^(?:(?:본편|본문)(?:\s*[:：].*)?|제?\s*1\s*장(?:\s|[.·:：]|$).*)$/i;
+ const closingHeading=/^(?:작가의\s*한마디|마무리(?:\s*[나내]레이션)?|에필로그|아웃트로)(?:\s*[:：].*)?$/i;
+ const bodyOpening=/^(?:아주\s+오랜\s+옛날|아득한\s+옛날|오래전\s+옛날|때는\s+조선)/;
+ const closingOpening=/^(?:(?:저는\s+)?이\s+이야기를\s+마치(?:고도|며)|(?:오늘\s+)?이야기를\s+마치고\s+나니|오늘\s+이야기를\s+마치며)/;
+ const bodyLines=lines.slice(1);
+ const closingLines=lines.slice(1,-1);
+ const body=bodyLines.find(line=>bodyHeading.test(asHeading(line[0])))??
+  bodyLines.find(line=>line.index<text.length/3&&bodyOpening.test(line[0].trimStart()));
+ const closing=closingLines.find(line=>closingHeading.test(asHeading(line[0])))??
+  lines.find(line=>line.index>text.length/2&&closingOpening.test(line[0].trimStart()));
+ return body&&closing?{body:body[0].trim(),closing:closing[0].trim()}:null;
+}
+
+function writeDubbing(project,raw,text,offsets){
+ const filenames=['인트로','본편','마무리나레이션'];
+ const names=['인트로','본편','마무리 나레이션'];
+ const keys=['intro','body','closing'];
+ const files=[],buffers=[],sections=[];
+ let sourceStart=0;
+ for(let index=0;index<keys.length;index++){
+  const chars=Array.from(text.slice(offsets[index],offsets[index+1]));
+  const section={id:keys[index],title:names[index],start:sourceStart,end:sourceStart+chars.length,characters:chars.length,files:[]};
+  for(let start=0;start<chars.length;){
+   const cap=Math.min(chars.length,start+maxPartCharacters);
+   let end=cap;
+   if(cap<chars.length){
+    for(let i=cap-1;i>=start+maxPartCharacters/2;i--){
+     if(chars[i]==='\n'||/[.!?。！？]/.test(chars[i])){end=i+1;break;}
+    }
+    if(chars[end-1]==='\r'&&chars[end]==='\n')end--;
+   }
+   const continuation=index===1||chars.length>maxPartCharacters?'_'+(section.files.length+1)+'부':'';
+   const file=String(files.length+1).padStart(2,'0')+'_'+filenames[index]+continuation+'.txt';
+   const title=section.title+continuation.replace('_',' ');
+   files.push({file,title,sectionId:section.id,characters:end-start,start:sourceStart+start,end:sourceStart+end});
+   buffers.push(Buffer.from(chars.slice(start,end).join(''),'utf8'));
+   section.files.push(file);
+   start=end;
+  }
+  sections.push(section);
+  sourceStart=section.end;
+ }
+ const body=Buffer.from(text.slice(offsets[1],offsets[2]),'utf8');
+ if(!Buffer.concat(buffers).equals(raw)||!Buffer.concat(buffers.filter((_,i)=>files[i].sectionId==='body')).equals(body))
+  throw Error('분할한 원고가 원본과 일치하지 않습니다.');
  put(path.join(project,fullPath),raw);
+ put(path.join(project,bodyPath),body);
  put(path.join(project,partDir,'00_발화기준원문.txt'),raw);
  files.forEach((item,index)=>put(path.join(project,partDir,item.file),buffers[index]));
- save(path.join(project,verificationPath),{source:sourcePath,fullFile:fullPath,sha256:digest(raw),characters:chars.length,join:'',files});
- return [document('전체합본 더빙 TXT',fullPath),...files.map((item,index)=>document('더빙 원고 '+(index+1),partDir+'/'+item.file)),document('분할 검증',verificationPath)];
+ save(path.join(project,verificationPath),{source:sourcePath,fullFile:bodyPath,combinedFile:fullPath,sha256:digest(raw),
+  renderScope,characters:sourceStart,join:'',sections,files});
+ const summary=sections.map(item=>item.title+' '+item.characters.toLocaleString('ko-KR')+'자').join(' · ');
+ return {summary,resultFiles:[document('본문 전체 TXT',bodyPath),...files.map(item=>document(item.title,partDir+'/'+item.file)),
+  document('전체합본 더빙 TXT',fullPath),document('분할 검증',verificationPath)]};
 }
 
 function finishEntry(text,resultFiles,extra={}){
@@ -150,7 +201,20 @@ export function createFinishedScriptFlow({stateBase,allowedRoot,runner}){
       steps[3]=finishEntry('받은 완성 대본을 원문 그대로 확정했습니다.',[document('승인 대본',sourcePath)],{approvedScript:sourcePath});
       save(stepsFile,steps);
      }else if(step===4){
-      steps[4]=finishEntry('원문과 일치하는 더빙 전체 TXT와 분할본을 준비했습니다.',writeDubbing(project,raw),{dubbingVerification:verificationPath});
+      const text=utf8.decode(raw);
+      let offsets=sectionOffsets(text,identity.dubbingStarts??recognizeStarts(text));
+      if(!offsets&&!identity.dubbingStarts){
+       try{
+        const suggested=await runner.resolveDubbingStarts(session,{projectPath:project,sourcePath});
+        if(digest(readSource(project,identity.sha256))!==identity.sha256)throw Error('승인 원문이 변경되었습니다.');
+        offsets=sectionOffsets(text,suggested);
+       }catch{ /* 문구가 불분명하거나 자동 확인을 사용할 수 없으면 입력 대기로 둔다. */ }
+      }
+      if(!offsets)throw Error('구간 경계를 확인해 주세요. 00완성대본입력의 구간 지정에 본편·마무리 첫 문구를 입력하고 이어가기를 누르세요.');
+      const latest=json(currentFile);
+      if(latest.resetAt!==initial.resetAt||latest.projectPath!==project)throw Error('현재 작품이 변경되었습니다.');
+      const {summary,resultFiles}=writeDubbing(project,readSource(project,identity.sha256),text,offsets);
+      steps[4]=finishEntry('구간별 더빙 TXT를 저장하고 전체 원문과 일치하는지 확인했습니다. '+summary,resultFiles,{dubbingVerification:verificationPath});
       current.dubbingScriptPath=fullPath;
       current.dubbingVerificationPath=verificationPath;
       updateBoth(currentFile,current,stepsFile,steps);
@@ -194,14 +258,22 @@ export function createFinishedScriptFlow({stateBase,allowedRoot,runner}){
    throw Error('현재 작품이 바뀌었습니다. 현황표를 새로고침해 주세요.');
   if(busy(session)||runner.isBusy(session))throw Error('진행 중인 작업이 끝난 뒤 실행해 주세요.');
   if(!runner.snapshot(session,current).available)throw Error('이 PC의 Codex 실행기에 연결할 수 없습니다.');
+  const dubbingStarts=input.dubbingStarts;
   if(input.resume===true){
    if(!current.externalScript||current.externalScript.phase==='completed')throw Error('이어서 실행할 완성 대본이 없습니다.');
    runner.ensureProjectIdle(current.projectPath);
-   readSource(current.projectPath,current.externalScript.sha256);
+   const raw=readSource(current.projectPath,current.externalScript.sha256);
+   if(dubbingStarts!==undefined){
+    if(current.externalScript.step!==4||!sectionOffsets(utf8.decode(raw),dubbingStarts))
+     throw Error('본편과 마무리의 첫 문구를 원문에서 차례대로 복사해 주세요. 각 문구는 한 곳에만 나와야 합니다.');
+    current.externalScript={...current.externalScript,dubbingStarts};
+   }
    queue(session,currentFile,stepsFile,current);
    return {projectPath:current.projectPath};
   }
   const {title,raw,text}=intake(input);
+  if(dubbingStarts!==undefined&&!sectionOffsets(text,dubbingStarts))
+   throw Error('본편과 마무리의 첫 문구를 원문에서 차례대로 복사해 주세요. 각 문구는 한 곳에만 나와야 합니다.');
   if(current.projectPath)runner.ensureProjectIdle(current.projectPath);
   const project=chooseProject(allowedRoot,title);
   const at=now(),sha256=digest(raw);
@@ -214,7 +286,7 @@ export function createFinishedScriptFlow({stateBase,allowedRoot,runner}){
    step:3,duration:'약 '+Math.max(1,Math.round(Array.from(text).length/300))+'분',status:'running',projectStatus:'in_progress',
    nextInput:'3단계 원문 확정 진행 중',resetAt:at,updatedAt:at,
    approvedScriptPath:sourcePath,approvedScript:{path:sourcePath,sha256},
-   externalScript:{sourcePath,sha256,renderScope,phase:'running',step:3,message:'완성 대본을 저장했습니다.'}
+   externalScript:{sourcePath,sha256,renderScope,phase:'running',step:3,message:'완성 대본을 저장했습니다.',...(dubbingStarts?{dubbingStarts}:{})}
   };
   updateBoth(currentFile,next,stepsFile,{1:{state:'skipped'},2:{state:'skipped'}});
   queue(session,currentFile,stepsFile,next);
